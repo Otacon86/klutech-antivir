@@ -3,8 +3,4 @@ db_win9x/
 *.obj
 *.err
 *.map
-<<<<<<< HEAD
 *.sym
-=======
-*.sym
->>>>>>> b4b3f4533b0aec8194db6d59c48f8b94134c7ab6
