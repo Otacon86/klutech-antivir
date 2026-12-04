@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 # KLUTECH ANTIVIR
 Autor: Otacon86  
 Version: Pre-Alpha 2026-12
