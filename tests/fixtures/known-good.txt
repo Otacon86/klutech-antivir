@@ -1,0 +1,2 @@
+KLUTECH ANTIVIR harmless scanner test fixture
+Signature marker: KAV-DEMO-TEST-ONLY

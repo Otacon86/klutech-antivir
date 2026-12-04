@@ -1,0 +1,51 @@
+#ifndef KAV_H
+#define KAV_H
+
+#include <windows.h>
+
+#define KAV_APP_NAME "KLUTECH ANTIVIR"
+#define KAV_VERSION "Pre-Alpha 2026-12"
+#define KAV_AUTHOR "Otacon86"
+
+#define KAV_LINE_SIZE 4096
+#define KAV_IO_SIZE 4096
+
+#define KAV_SCAN_OK 0
+#define KAV_SCAN_CANCELLED 1
+#define KAV_SCAN_ERROR (-1)
+
+typedef int (*KavScanProgressCallback)(const char *status,
+                                       const char *file_name,
+                                       unsigned long current,
+                                       unsigned long total,
+                                       unsigned long files_checked,
+                                       unsigned long matches,
+                                       void *context);
+
+typedef struct KavMd5Context {
+    unsigned long state[4];
+    unsigned long count[2];
+    unsigned char buffer[64];
+} KavMd5Context;
+
+void kav_md5_init(KavMd5Context *context);
+void kav_md5_update(KavMd5Context *context, const unsigned char *data,
+                    unsigned int length);
+void kav_md5_final(unsigned char digest[16], KavMd5Context *context);
+
+int kav_scan_file(const char *file_name, const char *database_name,
+                  int *match_count, KavScanProgressCallback callback,
+                  void *context);
+int kav_scan_directory(const char *root_path, const char *database_name,
+                       unsigned long *files_checked,
+                       unsigned long *match_count,
+                       KavScanProgressCallback callback, void *context);
+int kav_scan_hdb(const char *file_name, const char *database_name,
+                 int *match_count, KavScanProgressCallback callback,
+                 void *context);
+int kav_scan_ndb(const char *file_name, const char *database_name,
+                 int *match_count, KavScanProgressCallback callback,
+                 void *context);
+int kav_ui_run(HINSTANCE instance, int show_command);
+
+#endif
