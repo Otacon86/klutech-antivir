@@ -1,0 +1,543 @@
+#include "kavdos.h"
+#include <conio.h>
+#include <dos.h>
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <time.h>
+
+#define KAV_DOS_SCAN_CANCELLED (-2)
+#define KAV_DOS_DIR_UNOPENED 0
+#define KAV_DOS_DIR_OPEN 1
+#define KAV_DOS_DIR_DONE 2
+
+typedef struct KavDosDirectoryFrame {
+    char path[KAV_DOS_PATH_SIZE];
+    struct find_t entry;
+    int status;
+} KavDosDirectoryFrame;
+
+static KavDosDirectoryFrame directory_stack[KAV_DOS_MAX_DEPTH + 1];
+static KavSignature signatures[KAV_DOS_MAX_SIGNATURES];
+static unsigned int signature_count;
+static char signature_date[11];
+static char file_date[11];
+
+static int cancel_requested(void)
+{
+    if (_kbhit()) {
+        return _getch() == 27;
+    }
+    return 0;
+}
+
+static int append_path(char *result, unsigned int result_size,
+                       const char *directory, const char *name)
+{
+    unsigned int directory_length;
+    unsigned int name_length;
+    int add_separator;
+
+    directory_length = (unsigned int)strlen(directory);
+    name_length = (unsigned int)strlen(name);
+    add_separator = directory_length > 0 &&
+        directory[directory_length - 1] != '\\' &&
+        directory[directory_length - 1] != '/';
+
+    if (directory_length + name_length + add_separator + 1 > result_size) {
+        return 0;
+    }
+
+    memcpy(result, directory, directory_length);
+    if (add_separator) {
+        result[directory_length++] = '\\';
+    }
+    memcpy(result + directory_length, name, name_length + 1);
+    return 1;
+}
+
+static int read_line(FILE *file, char *line, unsigned int line_size)
+{
+    unsigned int length;
+    unsigned int characters;
+    int character;
+    int too_long;
+
+    length = 0;
+    characters = 0;
+    too_long = 0;
+    for (;;) {
+        if ((characters & 0x7fU) == 0 && cancel_requested()) {
+            return KAV_DOS_SCAN_CANCELLED;
+        }
+        character = fgetc(file);
+        if (character == EOF) {
+            if (ferror(file)) {
+                return -1;
+            }
+            if (length == 0 && !too_long) {
+                return 0;
+            }
+            break;
+        }
+        characters++;
+        if (character == '\n') {
+            break;
+        }
+        if (length + 1 < line_size) {
+            line[length++] = (char)character;
+        } else {
+            too_long = 1;
+        }
+    }
+
+    if (too_long) {
+        return -1;
+    }
+    if (length > 0 && line[length - 1] == '\r') {
+        length--;
+    }
+    line[length] = '\0';
+    return 1;
+}
+
+static int file_has_signature(const char *file_name,
+                              const KavSignature *signature)
+{
+    FILE *file;
+    unsigned char buffer[1024];
+    unsigned int prefix[KAV_SIGNATURE_SIZE];
+    unsigned int matched;
+    size_t count;
+
+    file = fopen(file_name, "rb");
+    if (file == NULL) {
+        printf("Fehler beim Oeffnen: %s (errno %d)\n", file_name, errno);
+        return -1;
+    }
+
+    kav_build_prefix(signature, prefix);
+    matched = 0;
+    for (;;) {
+        if (cancel_requested()) {
+            fclose(file);
+            return KAV_DOS_SCAN_CANCELLED;
+        }
+        count = fread(buffer, 1, sizeof(buffer), file);
+        if (kav_match_chunk(signature, prefix, &matched, buffer,
+                            (unsigned int)count)) {
+            fclose(file);
+            return 1;
+        }
+        if (count < sizeof(buffer)) {
+            if (ferror(file)) {
+                printf("Lesefehler: %s\n", file_name);
+                fclose(file);
+                return -1;
+            }
+            break;
+        }
+    }
+
+    fclose(file);
+    return 0;
+}
+
+static int scan_file(const char *file_name, KavDosScanState *state,
+                     unsigned long *file_findings)
+{
+    const KavSignature *signature;
+    unsigned int index;
+    int found;
+
+    *file_findings = 0;
+    for (index = 0; index < state->signature_count; ++index) {
+        signature = &state->signatures[index];
+        found = file_has_signature(file_name, signature);
+        if (found == KAV_DOS_SCAN_CANCELLED) {
+            return KAV_DOS_SCAN_CANCELLED;
+        }
+        if (found < 0) {
+            return -1;
+        }
+        if (found > 0) {
+            (*file_findings)++;
+            printf("FUND: %s  [%s]\n", signature->name, file_name);
+        }
+    }
+    return 0;
+}
+
+static int parse_date_comment(const char *line, char date[11])
+{
+    static const unsigned char month_days[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    unsigned int index;
+    unsigned int year;
+    unsigned int month;
+    unsigned int day;
+    unsigned int maximum_day;
+    const char *value;
+
+    if (strncmp(line, "# DATE=", 7) != 0) {
+        return 0;
+    }
+    value = line + 7;
+    if (strlen(value) != 10 || value[4] != '-' || value[7] != '-') {
+        return -1;
+    }
+    for (index = 0; index < 10; ++index) {
+        if (index != 4 && index != 7 &&
+            (value[index] < '0' || value[index] > '9')) {
+            return -1;
+        }
+    }
+    year = (unsigned int)(value[0] - '0') * 1000U +
+           (unsigned int)(value[1] - '0') * 100U +
+           (unsigned int)(value[2] - '0') * 10U +
+           (unsigned int)(value[3] - '0');
+    month = (unsigned int)(value[5] - '0') * 10U +
+            (unsigned int)(value[6] - '0');
+    day = (unsigned int)(value[8] - '0') * 10U +
+          (unsigned int)(value[9] - '0');
+    if (year == 0 || month < 1U || month > 12U) {
+        return -1;
+    }
+    maximum_day = month_days[month - 1U];
+    if (month == 2U &&
+        (year % 400U == 0U || (year % 4U == 0U && year % 100U != 0U))) {
+        maximum_day = 29U;
+    }
+    if (day < 1U || day > maximum_day) {
+        return -1;
+    }
+    memcpy(date, value, 10);
+    date[10] = '\0';
+    return 1;
+}
+
+static void keep_latest_date(char destination[11], const char source[11])
+{
+    if (source[0] != '\0' &&
+        (destination[0] == '\0' || strcmp(source, destination) > 0)) {
+        memcpy(destination, source, 11);
+    }
+}
+
+static void get_file_date(const char *path, char date[11])
+{
+    struct stat status;
+    struct tm *modified;
+
+    if (stat(path, &status) != 0) {
+        return;
+    }
+    modified = localtime(&status.st_mtime);
+    if (modified == NULL) {
+        return;
+    }
+    sprintf(date, "%04d-%02d-%02d", modified->tm_year + 1900,
+            modified->tm_mon + 1, modified->tm_mday);
+}
+
+static int load_database_file(const char *database_name)
+{
+    FILE *database;
+    char line[KAV_DOS_LINE_SIZE];
+    char current_date[11];
+    KavSignature signature;
+    unsigned long line_number;
+    int line_result;
+    int parsed;
+
+    database = fopen(database_name, "r");
+    if (database == NULL) {
+        printf("Signaturdatei nicht lesbar: %s (errno %d)\n",
+               database_name, errno);
+        return -1;
+    }
+    current_date[0] = '\0';
+    get_file_date(database_name, current_date);
+    keep_latest_date(file_date, current_date);
+    line_number = 0;
+    while ((line_result = read_line(database, line, sizeof(line))) > 0) {
+        line_number++;
+        if (line[0] == '#') {
+            parsed = parse_date_comment(line, current_date);
+            if (parsed < 0) {
+                printf("%s:%lu: ungueltiges Datenbank-Datum\n",
+                       database_name, line_number);
+                fclose(database);
+                return -1;
+            }
+            if (parsed > 0) {
+                keep_latest_date(signature_date, current_date);
+            }
+            continue;
+        }
+        parsed = kav_parse_signature(line, &signature);
+        if (parsed < 0) {
+            printf("%s:%lu: ungueltige Signaturzeile\n",
+                   database_name, line_number);
+            fclose(database);
+            return -1;
+        }
+        if (parsed > 0) {
+            if (signature_count >= KAV_DOS_MAX_SIGNATURES) {
+                printf("Limit von %u Signaturen ueberschritten.\n",
+                       KAV_DOS_MAX_SIGNATURES);
+                fclose(database);
+                return -1;
+            }
+            signatures[signature_count++] = signature;
+        }
+    }
+    if (line_result == KAV_DOS_SCAN_CANCELLED) {
+        fclose(database);
+        return KAV_DOS_SCAN_CANCELLED;
+    }
+    if (line_result < 0) {
+        printf("Signaturdatei enthaelt eine zu lange Zeile oder einen Lesefehler\n");
+        fclose(database);
+        return -1;
+    }
+    fclose(database);
+    return 0;
+}
+
+static int load_default_database(void)
+{
+    struct find_t entry;
+    char path[KAV_DOS_PATH_SIZE];
+    unsigned int attributes;
+    int find_result;
+    int loaded;
+
+    attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH;
+    find_result = _dos_findfirst("virendb\\*.dat", attributes, &entry);
+    if (find_result != 0) {
+        printf("Keine Signaturdateien in virendb\\*.dat gefunden "
+               "(DOS-Fehler %d).\n", find_result);
+        return -1;
+    }
+    loaded = 0;
+    do {
+        if ((entry.attrib & _A_SUBDIR) == 0 &&
+            append_path(path, sizeof(path), "virendb", entry.name)) {
+            if (load_database_file(path) != 0) {
+                return -1;
+            }
+            ++loaded;
+        }
+        find_result = _dos_findnext(&entry);
+    } while (find_result == 0);
+    if (find_result != 18) {
+        printf("Fehler beim Lesen von virendb (DOS-Fehler %d).\n",
+               find_result);
+        return -1;
+    }
+    if (loaded == 0) {
+        printf("Keine lesbaren .dat-Dateien in virendb gefunden.\n");
+        return -1;
+    }
+    return 0;
+}
+
+static int scan_directory(const char *root_path, KavDosScanState *state)
+{
+    char search_pattern[KAV_DOS_PATH_SIZE];
+    char child_path[KAV_DOS_PATH_SIZE];
+    char entry_name[13];
+    KavDosDirectoryFrame *frame;
+    unsigned long file_findings;
+    unsigned int attributes;
+    unsigned int depth;
+    unsigned int entry_attributes;
+    int result;
+    int find_result;
+
+    if (strlen(root_path) >= sizeof(directory_stack[0].path)) {
+        printf("Pfad zu lang: %s\n", root_path);
+        state->failed = 1;
+        return -1;
+    }
+    strcpy(directory_stack[0].path, root_path);
+    directory_stack[0].status = KAV_DOS_DIR_UNOPENED;
+    depth = 0;
+
+    attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM |
+        _A_ARCH | _A_SUBDIR;
+
+    for (;;) {
+        if (state->cancelled) {
+            return 0;
+        }
+        if (cancel_requested()) {
+            state->cancelled = 1;
+            return 0;
+        }
+
+        frame = &directory_stack[depth];
+        if (frame->status == KAV_DOS_DIR_DONE) {
+            if (depth == 0) {
+                return state->failed ? -1 : 0;
+            }
+            depth--;
+            continue;
+        }
+        if (frame->status == KAV_DOS_DIR_UNOPENED) {
+            if (!append_path(search_pattern, sizeof(search_pattern),
+                             frame->path, "*.*")) {
+                printf("Pfad zu lang: %s\n", frame->path);
+                state->failed = 1;
+                frame->status = KAV_DOS_DIR_DONE;
+                continue;
+            }
+            find_result = _dos_findfirst(search_pattern, attributes,
+                                         &frame->entry);
+            if (find_result == 2) {
+                frame->status = KAV_DOS_DIR_DONE;
+                continue;
+            }
+            if (find_result != 0) {
+                printf("Verzeichnis kann nicht gelesen werden: %s "
+                       "(DOS-Fehler %d)\n", frame->path, find_result);
+                state->failed = 1;
+                frame->status = KAV_DOS_DIR_DONE;
+                continue;
+            }
+            frame->status = KAV_DOS_DIR_OPEN;
+        }
+
+        strcpy(entry_name, frame->entry.name);
+        entry_attributes = frame->entry.attrib;
+        find_result = _dos_findnext(&frame->entry);
+        if (find_result == 18) {
+            frame->status = KAV_DOS_DIR_DONE;
+        } else if (find_result != 0) {
+            printf("Fehler beim Lesen des Verzeichnisses: %s "
+                   "(DOS-Fehler %d)\n", frame->path, find_result);
+            state->failed = 1;
+            frame->status = KAV_DOS_DIR_DONE;
+        }
+
+        if (strcmp(entry_name, ".") == 0 ||
+            strcmp(entry_name, "..") == 0) {
+            continue;
+        }
+        if (!append_path(child_path, sizeof(child_path),
+                         frame->path, entry_name)) {
+            printf("Pfad zu lang, uebersprungen: %s\\%s\n",
+                   frame->path, entry_name);
+            state->failed = 1;
+            continue;
+        }
+
+        if ((entry_attributes & _A_SUBDIR) != 0) {
+            if (depth >= KAV_DOS_MAX_DEPTH) {
+                printf("Maximale Verzeichnistiefe ueberschritten: %s\n",
+                       child_path);
+                state->failed = 1;
+                continue;
+            }
+            depth++;
+            strcpy(directory_stack[depth].path, child_path);
+            directory_stack[depth].status = KAV_DOS_DIR_UNOPENED;
+            continue;
+        }
+
+        if (state->database_name != NULL &&
+            _stricmp(child_path, state->database_name) == 0) {
+            printf("Uebersprungen (Signaturdatei): %s\n", child_path);
+            continue;
+        }
+        printf("Pruefe: %s\n", child_path);
+        result = scan_file(child_path, state, &file_findings);
+        if (result == KAV_DOS_SCAN_CANCELLED) {
+            state->cancelled = 1;
+            return 0;
+        }
+        if (result < 0) {
+            state->failed = 1;
+            continue;
+        }
+        state->files_checked++;
+        state->findings += file_findings;
+        printf("Dateien: %lu  Funde: %lu\n",
+               state->files_checked, state->findings);
+    }
+}
+
+int main(int argc, char **argv)
+{
+    char root_path[KAV_DOS_PATH_SIZE];
+    char database_path[KAV_DOS_PATH_SIZE];
+    unsigned int root_attributes;
+    int load_result;
+    KavDosScanState state;
+
+    printf("KLUTECH ANTIVIR KAV " KAV_VERSION "\n");
+    printf("ESC bricht den Scan ab.\n");
+    if (argc < 2 || argc > 3) {
+        printf("Aufruf: KAVDOS <Verzeichnis> [Signaturdatei.dat]\n");
+        return 1;
+    }
+    if (_fullpath(root_path, argv[1], sizeof(root_path)) == NULL ||
+        (argc == 3 &&
+         _fullpath(database_path, argv[2], sizeof(database_path)) == NULL)) {
+        printf("Ungueltiger oder zu langer Pfad.\n");
+        return 1;
+    }
+    if (_dos_getfileattr(root_path, &root_attributes) != 0 ||
+        (root_attributes & _A_SUBDIR) == 0) {
+        printf("Scanpfad ist kein lesbares Verzeichnis: %s\n", root_path);
+        return 1;
+    }
+    signature_count = 0;
+    signature_date[0] = '\0';
+    file_date[0] = '\0';
+    if (argc == 3) {
+        load_result = load_database_file(database_path);
+    } else {
+        load_result = load_default_database();
+    }
+    if (load_result == KAV_DOS_SCAN_CANCELLED) {
+        printf("\nDatenbankpruefung abgebrochen.\n");
+        return 2;
+    }
+    if (load_result != 0) {
+        return 1;
+    }
+    if (signature_count == 0) {
+        printf("Signaturdatei enthaelt keine Signaturen.\n");
+        return 1;
+    }
+    if (signature_date[0] == '\0') {
+        keep_latest_date(signature_date, file_date);
+    }
+    printf("Virendatenbank: %s (%u Signaturen)\n",
+           signature_date[0] == '\0' ? "unbekannt" : signature_date,
+           signature_count);
+
+    state.database_name = argc == 3 ? database_path : NULL;
+    state.signatures = signatures;
+    state.signature_count = signature_count;
+    state.files_checked = 0;
+    state.findings = 0;
+    state.cancelled = 0;
+    state.failed = 0;
+
+    scan_directory(root_path, &state);
+    printf("\nScan %s. Gepruefte Dateien: %lu  Funde: %lu\n",
+           state.cancelled ? "abgebrochen" :
+           (state.failed ? "mit Fehlern beendet" : "abgeschlossen"),
+           state.files_checked, state.findings);
+
+    if (state.cancelled) {
+        return 2;
+    }
+    return state.failed ? 1 : 0;
+}

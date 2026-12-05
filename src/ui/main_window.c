@@ -1,7 +1,6 @@
 #include <string.h>
 #include <windows.h>
 #include <commctrl.h>
-#include <commdlg.h>
 #include <shlobj.h>
 #include <objbase.h>
 #include "kav.h"
@@ -21,12 +20,17 @@ static int g_scan_active;
 static int g_cancel_requested;
 static unsigned long g_files_checked;
 static unsigned long g_findings;
+static KavSignature *g_signatures;
+static unsigned long g_signature_count;
+static char g_database_name[MAX_PATH];
+static int g_signature_mode;
 static unsigned int g_callback_count;
 static int g_status_known;
 static char g_last_status[64];
 static char g_status_text[64];
 static char g_count_text[80];
 static char g_percent_text[16];
+static char g_database_status[128];
 
 static LRESULT CALLBACK kav_window_proc(HWND window, UINT message,
                                         WPARAM wparam, LPARAM lparam);
@@ -129,32 +133,6 @@ static void update_counts(void)
     SetWindowTextA(g_counts, g_count_text);
 }
 
-static int select_path(HWND owner, const char *title, const char *filter,
-                       char path[MAX_PATH])
-{
-    OPENFILENAMEA dialog;
-
-    memset(&dialog, 0, sizeof(dialog));
-    path[0] = '\0';
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = owner;
-    dialog.lpstrFilter = filter;
-    dialog.lpstrFile = path;
-    dialog.nMaxFile = MAX_PATH;
-    dialog.lpstrTitle = title;
-    dialog.nFilterIndex = 1;
-    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST |
-                   OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
-    if (GetOpenFileNameA(&dialog)) {
-        return 1;
-    }
-    if (CommDlgExtendedError() != 0) {
-        MessageBoxA(owner, "Dateiauswahl fehlgeschlagen.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
-    }
-    return 0;
-}
-
 static int select_directory(HWND owner, char path[MAX_PATH])
 {
     BROWSEINFOA browse;
@@ -181,20 +159,12 @@ static int select_directory(HWND owner, char path[MAX_PATH])
 
 static void start_scan(void)
 {
-    static const char database_filter[] =
-        "ClamAV-Datenbanken (*.hdb;*.ndb)\0*.hdb;*.ndb\0"
-        "Alle Dateien (*.*)\0*.*\0\0";
     static char root_path[MAX_PATH];
-    static char database_name[MAX_PATH];
     unsigned long files_checked;
     unsigned long matches;
     int result;
 
     if (!select_directory(g_window, root_path)) {
-        return;
-    }
-    if (!select_path(g_window, "Signaturdatenbank auswaehlen",
-                     database_filter, database_name)) {
         return;
     }
 
@@ -204,15 +174,21 @@ static void start_scan(void)
     g_status_known = 0;
     files_checked = 0;
     matches = 0;
-    SetWindowTextA(g_status, "Lade Signaturen...");
+    SetWindowTextA(g_status, "Scan wird vorbereitet...");
     SetWindowTextA(g_current_file, root_path);
     SetWindowTextA(g_scan_button, "Abbrechen");
     SendMessageA(g_progress, PBM_SETPOS, 0, 0);
     SetWindowTextA(g_percent, "0 %");
     UpdateWindow(g_window);
 
-    result = kav_scan_directory(root_path, database_name, &files_checked,
-                                &matches, scan_progress, NULL);
+    if (g_signature_mode) {
+        result = kav_scan_signature_directory(
+            root_path, g_signatures, g_signature_count, &files_checked,
+            &matches, scan_progress, NULL);
+    } else {
+        result = kav_scan_directory(root_path, g_database_name, &files_checked,
+                                    &matches, scan_progress, NULL);
+    }
     g_scan_active = 0;
     g_files_checked = add_count(g_files_checked, files_checked);
     g_findings = add_count(g_findings, (unsigned long)matches);
@@ -256,20 +232,20 @@ static int create_controls(void)
     HFONT font;
 
     g_status = create_control("STATIC",
-                              "Bereit (" KAV_VERSION ")",
-                              SS_LEFT, 8, 8, 304, 18, NULL);
-    g_current_file = create_control("STATIC", "",
+                              "KLUTECH ANTIVIR KAV " KAV_VERSION,
+                              SS_LEFT, 8, 8, 444, 18, NULL);
+    g_current_file = create_control("STATIC", g_database_status,
                                     SS_LEFT | SS_PATHELLIPSIS,
-                                    8, 32, 304, 18, NULL);
+                                    8, 32, 444, 18, NULL);
     g_progress = create_control(PROGRESS_CLASSA, "",
-                                0, 8, 58, 240, 18, NULL);
+                                0, 8, 58, 380, 18, NULL);
     g_percent = create_control("STATIC", "0 %",
-                               SS_LEFT, 254, 58, 58, 18, NULL);
+                               SS_LEFT, 394, 58, 58, 18, NULL);
     g_scan_button = create_control("BUTTON", "Scan starten",
                                    BS_PUSHBUTTON, 8, 94, 96, 25,
                                    (HMENU)KAV_SCAN_BUTTON);
     g_counts = create_control("STATIC", "Geprueft: 0 | Funde: 0",
-                              SS_LEFT, 112, 98, 200, 18, NULL);
+                              SS_LEFT, 112, 98, 260, 18, NULL);
     if (g_status == NULL || g_current_file == NULL ||
         g_progress == NULL || g_percent == NULL ||
         g_scan_button == NULL || g_counts == NULL) {
@@ -315,17 +291,96 @@ static LRESULT CALLBACK kav_window_proc(HWND window, UINT message,
     return DefWindowProcA(window, message, wparam, lparam);
 }
 
-int kav_ui_run(HINSTANCE instance, int show_command)
+static int has_extension(const char *name, const char *extension)
 {
-    static const char window_title[] = KAV_APP_NAME " - " KAV_VERSION;
+    const char *dot;
+    const char *left;
+    const char *right;
+
+    dot = strrchr(name, '.');
+    if (dot == NULL) {
+        return 0;
+    }
+    left = dot;
+    right = extension;
+    while (*left != '\0' && *right != '\0') {
+        char a;
+        char b;
+
+        a = *left++;
+        b = *right++;
+        if (a >= 'A' && a <= 'Z') {
+            a = (char)(a - 'A' + 'a');
+        }
+        if (b >= 'A' && b <= 'Z') {
+            b = (char)(b - 'A' + 'a');
+        }
+        if (a != b) {
+            return 0;
+        }
+    }
+    return *left == '\0' && *right == '\0';
+}
+
+int kav_ui_run(HINSTANCE instance, int show_command,
+               const char *database_name)
+{
+    static const char window_title[] =
+        "KLUTECH ANTIVIR KAV " KAV_VERSION;
     WNDCLASSA window_class;
     RECT window_rect;
     HWND window;
     MSG message;
     int message_result;
     DWORD window_style;
+    char database_date[11];
+    int loaded;
 
     g_instance = instance;
+    g_database_name[0] = '\0';
+    g_signatures = NULL;
+    g_signature_count = 0;
+    g_signature_mode = 0;
+    if (database_name == NULL || database_name[0] == '\0') {
+        loaded = kav_load_default_signatures(&g_signatures,
+                                             &g_signature_count,
+                                             database_date);
+        g_signature_mode = 1;
+    } else if (has_extension(database_name, ".dat")) {
+        if (strlen(database_name) >= sizeof(g_database_name)) {
+            MessageBoxA(NULL, "Datenbankpfad ist zu lang.", KAV_APP_NAME,
+                        MB_OK | MB_ICONERROR);
+            return 1;
+        }
+        strcpy(g_database_name, database_name);
+        loaded = kav_load_signature_file(g_database_name, &g_signatures,
+                                         &g_signature_count, database_date);
+        g_signature_mode = 1;
+    } else {
+        if (strlen(database_name) >= sizeof(g_database_name)) {
+            MessageBoxA(NULL, "Datenbankpfad ist zu lang.", KAV_APP_NAME,
+                        MB_OK | MB_ICONERROR);
+            return 1;
+        }
+        strcpy(g_database_name, database_name);
+        loaded = KAV_SCAN_OK;
+        database_date[0] = '\0';
+    }
+    if (loaded != KAV_SCAN_OK) {
+        MessageBoxA(NULL,
+                    "Virendatenbank konnte nicht geladen werden. "
+                    "Ohne Argument werden .dat-Dateien aus virendb "
+                    "erwartet.",
+                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        return 1;
+    }
+    if (g_signature_mode) {
+        wsprintfA(g_database_status, "Virendatenbank: %s (%lu Signaturen)",
+                  database_date[0] == '\0' ? "unbekannt" : database_date,
+                  g_signature_count);
+    } else {
+        lstrcpyA(g_database_status, "Virendatenbank: externe Datenbank");
+    }
     InitCommonControls();
     memset(&window_class, 0, sizeof(window_class));
     window_class.lpfnWndProc = kav_window_proc;
@@ -337,12 +392,13 @@ int kav_ui_run(HINSTANCE instance, int show_command)
     if (RegisterClassA(&window_class) == 0) {
         MessageBoxA(NULL, "Fensterklasse konnte nicht registriert werden.",
                     KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        kav_free_signatures(g_signatures);
         return 1;
     }
 
     window_style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
                    WS_MINIMIZEBOX;
-    SetRect(&window_rect, 0, 0, 320, 160);
+    SetRect(&window_rect, 0, 0, 460, 160);
     AdjustWindowRect(&window_rect, window_style, FALSE);
     window = CreateWindowExA(0, KAV_WINDOW_CLASS, window_title,
                              window_style, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -352,6 +408,7 @@ int kav_ui_run(HINSTANCE instance, int show_command)
     if (window == NULL) {
         MessageBoxA(NULL, "Hauptfenster konnte nicht erstellt werden.",
                     KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        kav_free_signatures(g_signatures);
         return 1;
     }
     g_window = window;
@@ -359,6 +416,7 @@ int kav_ui_run(HINSTANCE instance, int show_command)
         MessageBoxA(window, "Fenster-Steuerelemente konnten nicht erstellt werden.",
                     KAV_APP_NAME, MB_OK | MB_ICONERROR);
         DestroyWindow(window);
+        kav_free_signatures(g_signatures);
         return 1;
     }
     update_counts();
@@ -369,5 +427,6 @@ int kav_ui_run(HINSTANCE instance, int show_command)
         TranslateMessage(&message);
         DispatchMessageA(&message);
     }
+    kav_free_signatures(g_signatures);
     return message_result == -1 ? 1 : (int)message.wParam;
 }

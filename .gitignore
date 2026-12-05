@@ -1,6 +1,15 @@
+# Build outputs
 bin/
-db_win9x/
+build/
 *.obj
+*.exe
 *.err
 *.map
 *.sym
+
+# Large ClamAV database files
+*.cvd
+*.ndb
+
+# Locally stored database collections
+db_win9x/

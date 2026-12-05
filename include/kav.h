@@ -2,9 +2,9 @@
 #define KAV_H
 
 #include <windows.h>
+#include "kavsig.h"
 
 #define KAV_APP_NAME "KLUTECH ANTIVIR"
-#define KAV_VERSION "Pre-Alpha 2026-12"
 #define KAV_AUTHOR "Otacon86"
 
 #define KAV_LINE_SIZE 4096
@@ -40,12 +40,28 @@ int kav_scan_directory(const char *root_path, const char *database_name,
                        unsigned long *files_checked,
                        unsigned long *match_count,
                        KavScanProgressCallback callback, void *context);
+int kav_scan_signature_directory(const char *root_path,
+                                 const KavSignature *signatures,
+                                 unsigned long signature_count,
+                                 unsigned long *files_checked,
+                                 unsigned long *match_count,
+                                 KavScanProgressCallback callback,
+                                 void *context);
+int kav_load_signature_file(const char *database_name,
+                            KavSignature **signatures,
+                            unsigned long *signature_count,
+                            char database_date[11]);
+int kav_load_default_signatures(KavSignature **signatures,
+                                unsigned long *signature_count,
+                                char database_date[11]);
+void kav_free_signatures(KavSignature *signatures);
 int kav_scan_hdb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,
                  void *context);
 int kav_scan_ndb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,
                  void *context);
-int kav_ui_run(HINSTANCE instance, int show_command);
+int kav_ui_run(HINSTANCE instance, int show_command,
+               const char *database_name);
 
 #endif

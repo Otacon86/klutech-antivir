@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "kav.h"
 
@@ -8,6 +9,8 @@
 
 typedef struct KavTreeScanContext {
     const char *database_name;
+    const KavSignature *signatures;
+    unsigned long signature_count;
     KavScanProgressCallback callback;
     void *callback_context;
     unsigned long total_files;
@@ -40,6 +43,342 @@ static int append_path(char output[MAX_PATH], const char *parent,
     }
     memcpy(output + parent_length, name, name_length + 1);
     return 1;
+}
+
+static int parse_database_date(const char *line, char date[11])
+{
+    static const unsigned char month_days[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    const char *value;
+    unsigned int index;
+    unsigned int year;
+    unsigned int month;
+    unsigned int day;
+    unsigned int maximum_day;
+
+    if (strncmp(line, "# DATE=", 7) != 0) {
+        return 0;
+    }
+    value = line + 7;
+    if (strlen(value) != 10 || value[4] != '-' || value[7] != '-') {
+        return -1;
+    }
+    for (index = 0; index < 10; ++index) {
+        if (index != 4 && index != 7 &&
+            (value[index] < '0' || value[index] > '9')) {
+            return -1;
+        }
+    }
+    year = (unsigned int)(value[0] - '0') * 1000U +
+           (unsigned int)(value[1] - '0') * 100U +
+           (unsigned int)(value[2] - '0') * 10U +
+           (unsigned int)(value[3] - '0');
+    month = (unsigned int)(value[5] - '0') * 10U +
+            (unsigned int)(value[6] - '0');
+    day = (unsigned int)(value[8] - '0') * 10U +
+          (unsigned int)(value[9] - '0');
+    if (year == 0 || month < 1U || month > 12U) {
+        return -1;
+    }
+    maximum_day = month_days[month - 1U];
+    if (month == 2U &&
+        (year % 400U == 0U || (year % 4U == 0U && year % 100U != 0U))) {
+        maximum_day = 29U;
+    }
+    if (day < 1U || day > maximum_day) {
+        return -1;
+    }
+    memcpy(date, value, 10);
+    date[10] = '\0';
+    return 1;
+}
+
+static void keep_latest_date(char destination[11], const char source[11])
+{
+    if (source[0] != '\0' &&
+        (destination[0] == '\0' || strcmp(source, destination) > 0)) {
+        memcpy(destination, source, 11);
+    }
+}
+
+static void file_modified_date(const char *path, char date[11])
+{
+    WIN32_FILE_ATTRIBUTE_DATA attributes;
+    SYSTEMTIME modified;
+
+    if (!GetFileAttributesExA(path, GetFileExInfoStandard, &attributes) ||
+        !FileTimeToSystemTime(&attributes.ftLastWriteTime, &modified)) {
+        return;
+    }
+    wsprintfA(date, "%04u-%02u-%02u", (unsigned int)modified.wYear,
+              (unsigned int)modified.wMonth, (unsigned int)modified.wDay);
+}
+
+static int append_loaded_signature(KavSignature **signatures,
+                                   unsigned long *count,
+                                   unsigned long *capacity,
+                                   const KavSignature *signature)
+{
+    KavSignature *resized;
+    unsigned long new_capacity;
+
+    if (*count == *capacity) {
+        new_capacity = *capacity == 0 ? 32UL : *capacity * 2UL;
+        if (new_capacity < *capacity ||
+            new_capacity > (unsigned long)(0xffffffffUL /
+                                            sizeof(**signatures))) {
+            return 0;
+        }
+        resized = (KavSignature *)realloc(*signatures,
+                    (size_t)new_capacity * sizeof(**signatures));
+        if (resized == NULL) {
+            return 0;
+        }
+        *signatures = resized;
+        *capacity = new_capacity;
+    }
+    (*signatures)[(*count)++] = *signature;
+    return 1;
+}
+
+static int load_signature_file(const char *database_name,
+                               KavSignature **signatures,
+                               unsigned long *count,
+                               unsigned long *capacity,
+                               char database_date[11],
+                               char fallback_date[11])
+{
+    FILE *database;
+    char line[KAV_LINE_SIZE];
+    char modified_date[11];
+    KavSignature signature;
+    unsigned long line_number;
+    size_t length;
+    int parsed;
+
+    database = fopen(database_name, "r");
+    if (database == NULL) {
+        fprintf(stderr, "%s: cannot open signature database\n",
+                database_name);
+        return 0;
+    }
+    modified_date[0] = '\0';
+    file_modified_date(database_name, modified_date);
+    keep_latest_date(fallback_date, modified_date);
+    line_number = 0;
+    while (fgets(line, sizeof(line), database) != NULL) {
+        ++line_number;
+        length = strlen(line);
+        if (length == sizeof(line) - 1U && line[length - 1U] != '\n') {
+            fprintf(stderr, "%s:%lu: overlong database line\n",
+                    database_name, line_number);
+            fclose(database);
+            return 0;
+        }
+        if (length > 0 && line[length - 1U] == '\n') {
+            line[--length] = '\0';
+        }
+        if (length > 0 && line[length - 1U] == '\r') {
+            line[--length] = '\0';
+        }
+        if (line[0] == '#') {
+            char comment_date[11];
+
+            parsed = parse_database_date(line, comment_date);
+            if (parsed < 0) {
+                fprintf(stderr, "%s:%lu: invalid database date\n",
+                        database_name, line_number);
+                fclose(database);
+                return 0;
+            }
+            if (parsed > 0) {
+                keep_latest_date(database_date, comment_date);
+            }
+            continue;
+        }
+        parsed = kav_parse_signature(line, &signature);
+        if (parsed < 0) {
+            fprintf(stderr, "%s:%lu: invalid signature line\n",
+                    database_name, line_number);
+            fclose(database);
+            return 0;
+        }
+        if (parsed > 0 &&
+            !append_loaded_signature(signatures, count, capacity,
+                                     &signature)) {
+            fprintf(stderr, "Not enough memory to load signatures\n");
+            fclose(database);
+            return 0;
+        }
+    }
+    if (ferror(database)) {
+        fprintf(stderr, "%s: error reading signature database\n",
+                database_name);
+        fclose(database);
+        return 0;
+    }
+    fclose(database);
+    return 1;
+}
+
+int kav_load_signature_file(const char *database_name,
+                            KavSignature **signatures,
+                            unsigned long *signature_count,
+                            char database_date[11])
+{
+    unsigned long capacity;
+    char fallback_date[11];
+
+    if (database_name == NULL || signatures == NULL ||
+        signature_count == NULL || database_date == NULL) {
+        return KAV_SCAN_ERROR;
+    }
+    *signatures = NULL;
+    *signature_count = 0;
+    memset(database_date, 0, 11);
+    memset(fallback_date, 0, sizeof(fallback_date));
+    capacity = 0;
+    if (!load_signature_file(database_name, signatures, signature_count,
+                             &capacity, database_date, fallback_date) ||
+        *signature_count == 0) {
+        if (*signature_count == 0) {
+            fprintf(stderr, "%s: database contains no signatures\n",
+                    database_name);
+        }
+        free(*signatures);
+        *signatures = NULL;
+        *signature_count = 0;
+        return KAV_SCAN_ERROR;
+    }
+    if (database_date[0] == '\0') {
+        memcpy(database_date, fallback_date, 11);
+    }
+    return KAV_SCAN_OK;
+}
+
+int kav_load_default_signatures(KavSignature **signatures,
+                                unsigned long *signature_count,
+                                char database_date[11])
+{
+    WIN32_FIND_DATAA find_data;
+    HANDLE search;
+    char path[MAX_PATH];
+    char fallback_date[11];
+    unsigned long capacity;
+    DWORD find_error;
+    int found_file;
+
+    if (signatures == NULL || signature_count == NULL ||
+        database_date == NULL) {
+        return KAV_SCAN_ERROR;
+    }
+    *signatures = NULL;
+    *signature_count = 0;
+    memset(database_date, 0, 11);
+    memset(fallback_date, 0, sizeof(fallback_date));
+    capacity = 0;
+    found_file = 0;
+    search = FindFirstFileA("virendb\\*.dat", &find_data);
+    if (search == INVALID_HANDLE_VALUE) {
+        fprintf(stderr, "virendb\\*.dat: no signature files found "
+                        "(Windows error %lu)\n",
+                (unsigned long)GetLastError());
+        return KAV_SCAN_ERROR;
+    }
+    do {
+        if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            if (!append_path(path, "virendb", find_data.cFileName) ||
+                !load_signature_file(path, signatures, signature_count,
+                                     &capacity, database_date,
+                                     fallback_date)) {
+                FindClose(search);
+                free(*signatures);
+                *signatures = NULL;
+                *signature_count = 0;
+                return KAV_SCAN_ERROR;
+            }
+            found_file = 1;
+        }
+    } while (FindNextFileA(search, &find_data));
+    find_error = GetLastError();
+    FindClose(search);
+    if (find_error != ERROR_NO_MORE_FILES || !found_file ||
+        *signature_count == 0) {
+        if (find_error != ERROR_NO_MORE_FILES) {
+            fprintf(stderr, "virendb: directory enumeration failed "
+                            "(Windows error %lu)\n",
+                    (unsigned long)find_error);
+        } else {
+            fprintf(stderr, "virendb: no usable signatures found\n");
+        }
+        free(*signatures);
+        *signatures = NULL;
+        *signature_count = 0;
+        return KAV_SCAN_ERROR;
+    }
+    if (database_date[0] == '\0') {
+        memcpy(database_date, fallback_date, 11);
+    }
+    return KAV_SCAN_OK;
+}
+
+void kav_free_signatures(KavSignature *signatures)
+{
+    free(signatures);
+}
+
+static int scan_file_signatures(const char *file_name,
+                                const KavSignature *signatures,
+                                unsigned long signature_count,
+                                int *match_count,
+                                KavScanProgressCallback callback,
+                                void *context)
+{
+    FILE *file;
+    unsigned char buffer[KAV_IO_SIZE];
+    unsigned int prefix[KAV_SIGNATURE_SIZE];
+    unsigned int matched;
+    unsigned long index;
+    size_t count;
+    int found;
+
+    *match_count = 0;
+    for (index = 0; index < signature_count; ++index) {
+        file = fopen(file_name, "rb");
+        if (file == NULL) {
+            fprintf(stderr, "%s: cannot open file for signature scan\n",
+                    file_name);
+            return KAV_SCAN_ERROR;
+        }
+        kav_build_prefix(&signatures[index], prefix);
+        matched = 0;
+        for (;;) {
+            if (callback != NULL &&
+                callback("Scanne Signaturen...", file_name, 0, 0, 0,
+                         (unsigned long)*match_count, context) != 0) {
+                fclose(file);
+                return KAV_SCAN_CANCELLED;
+            }
+            count = fread(buffer, 1, sizeof(buffer), file);
+            found = kav_match_chunk(&signatures[index], prefix, &matched,
+                                    buffer, (unsigned int)count);
+            if (found) {
+                ++(*match_count);
+                break;
+            }
+            if (count < sizeof(buffer)) {
+                if (ferror(file)) {
+                    fprintf(stderr, "%s: error reading file\n", file_name);
+                    fclose(file);
+                    return KAV_SCAN_ERROR;
+                }
+                break;
+            }
+        }
+        fclose(file);
+    }
+    return KAV_SCAN_OK;
 }
 
 static int tree_progress(KavTreeScanContext *context, int counting,
@@ -147,10 +486,17 @@ static int scan_directory_tree(KavTreeScanContext *context,
                 int file_result;
 
                 file_matches = 0;
-                file_result = kav_scan_file(child_path,
-                                            context->database_name,
-                                            &file_matches,
-                                            tree_file_progress, context);
+                if (context->signatures != NULL) {
+                    file_result = scan_file_signatures(
+                        child_path, context->signatures,
+                        context->signature_count, &file_matches,
+                        tree_file_progress, context);
+                } else {
+                    file_result = kav_scan_file(child_path,
+                                                context->database_name,
+                                                &file_matches,
+                                                tree_file_progress, context);
+                }
                 if (file_result == KAV_SCAN_CANCELLED) {
                     result = KAV_SCAN_CANCELLED;
                     break;
@@ -244,10 +590,14 @@ int kav_scan_file(const char *file_name, const char *database_name,
     return KAV_SCAN_ERROR;
 }
 
-int kav_scan_directory(const char *root_path, const char *database_name,
-                       unsigned long *files_checked,
-                       unsigned long *match_count,
-                       KavScanProgressCallback callback, void *callback_context)
+static int scan_directory_common(const char *root_path,
+                                 const char *database_name,
+                                 const KavSignature *signatures,
+                                 unsigned long signature_count,
+                                 unsigned long *files_checked,
+                                 unsigned long *match_count,
+                                 KavScanProgressCallback callback,
+                                 void *callback_context)
 {
     KavTreeScanContext context;
     DWORD attributes;
@@ -258,9 +608,12 @@ int kav_scan_directory(const char *root_path, const char *database_name,
     }
     *files_checked = 0;
     *match_count = 0;
-    if (root_path == NULL || database_name == NULL ||
-        (!has_extension(database_name, ".hdb") &&
-         !has_extension(database_name, ".ndb"))) {
+    if (root_path == NULL ||
+        (signatures == NULL &&
+         (database_name == NULL ||
+          (!has_extension(database_name, ".hdb") &&
+           !has_extension(database_name, ".ndb")))) ||
+        (signatures != NULL && signature_count == 0)) {
         return KAV_SCAN_ERROR;
     }
     attributes = GetFileAttributesA(root_path);
@@ -271,6 +624,8 @@ int kav_scan_directory(const char *root_path, const char *database_name,
     }
 
     context.database_name = database_name;
+    context.signatures = signatures;
+    context.signature_count = signature_count;
     context.callback = callback;
     context.callback_context = callback_context;
     context.total_files = 0;
@@ -288,4 +643,27 @@ int kav_scan_directory(const char *root_path, const char *database_name,
         return result;
     }
     return context.had_errors ? KAV_SCAN_ERROR : KAV_SCAN_OK;
+}
+
+int kav_scan_directory(const char *root_path, const char *database_name,
+                       unsigned long *files_checked,
+                       unsigned long *match_count,
+                       KavScanProgressCallback callback, void *callback_context)
+{
+    return scan_directory_common(root_path, database_name, NULL, 0,
+                                 files_checked, match_count, callback,
+                                 callback_context);
+}
+
+int kav_scan_signature_directory(const char *root_path,
+                                 const KavSignature *signatures,
+                                 unsigned long signature_count,
+                                 unsigned long *files_checked,
+                                 unsigned long *match_count,
+                                 KavScanProgressCallback callback,
+                                 void *callback_context)
+{
+    return scan_directory_common(root_path, NULL, signatures,
+                                 signature_count, files_checked, match_count,
+                                 callback, callback_context);
 }
