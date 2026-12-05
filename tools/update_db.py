@@ -12,14 +12,25 @@ import tempfile
 
 if __package__:
     from .convert_ndb import convert_ndb_files
+<<<<<<< HEAD
 else:
     from convert_ndb import convert_ndb_files
+=======
+    from .filter_db import build_extended_database
+else:
+    from convert_ndb import convert_ndb_files
+    from filter_db import build_extended_database
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAMAV_DIR = ROOT / "CLAMAV"
 OUTPUT = ROOT / "virendb" / "KAVDB.DAT"
+<<<<<<< HEAD
 HDB_OUTPUT_DIR = ROOT / "virendb" / "HDB"
+=======
+EXTENDED_OUTPUT_DIR = ROOT / "KAVextended"
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 MAX_DOS_SIGNATURES = 256
 
 
@@ -101,6 +112,7 @@ def unpack_cvd_files(sigtool: str, databases: list):
         yield ndb_files, hdb_files
 
 
+<<<<<<< HEAD
 def copy_hdb_files(sources: list) -> list:
     HDB_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     copied = []
@@ -125,6 +137,8 @@ def copy_hdb_files(sources: list) -> list:
     return published
 
 
+=======
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 def main() -> int:
     if sys.version_info < (3, 8):
         raise RuntimeError("Python 3.8 or newer is required")
@@ -141,7 +155,13 @@ def main() -> int:
     print(f"Processing {len(databases)} local CVD file(s) from {CLAMAV_DIR}...")
     database_date = date.today().isoformat()
     with unpack_cvd_files(sigtool, databases) as (ndb_files, hdb_files):
+<<<<<<< HEAD
         published_hdb_files = copy_hdb_files(hdb_files)
+=======
+        extended_hdb_count, extended_ndb_count = build_extended_database(
+            ndb_files, hdb_files, EXTENDED_OUTPUT_DIR
+        )
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
         if ndb_files:
             converted, skipped = convert_ndb_files(
                 ndb_files,
@@ -156,7 +176,14 @@ def main() -> int:
         f"Created {converted} signatures; skipped {skipped} unsupported "
         f"or over-limit rows."
     )
+<<<<<<< HEAD
     print(f"Copied {len(published_hdb_files)} HDB file(s) to {HDB_OUTPUT_DIR}.")
+=======
+    print(
+        f"Created {EXTENDED_OUTPUT_DIR} with {extended_hdb_count} HDB and "
+        f"{extended_ndb_count} NDB source file(s); records are unfiltered."
+    )
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
     print(f"Database date: {database_date}")
     print(f"Output: {OUTPUT}")
     return 0

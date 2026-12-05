@@ -333,14 +333,17 @@ int kav_ui_run(HINSTANCE instance, int show_command,
     MSG message;
     int message_result;
     DWORD window_style;
+    DWORD database_attributes;
     char database_date[11];
     int loaded;
+    int extended_database_mode;
 
     g_instance = instance;
     g_database_name[0] = '\0';
     g_signatures = NULL;
     g_signature_count = 0;
     g_signature_mode = 0;
+    extended_database_mode = 0;
     if (database_name == NULL || database_name[0] == '\0') {
         loaded = kav_load_default_signatures(&g_signatures,
                                              &g_signature_count,
@@ -362,8 +365,27 @@ int kav_ui_run(HINSTANCE instance, int show_command,
                         MB_OK | MB_ICONERROR);
             return 1;
         }
-        strcpy(g_database_name, database_name);
-        loaded = KAV_SCAN_OK;
+        database_attributes = GetFileAttributesA(database_name);
+        if (database_attributes == INVALID_FILE_ATTRIBUTES) {
+            MessageBoxA(NULL, "Datenbankpfad wurde nicht gefunden.",
+                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            return 1;
+        }
+        if ((database_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            strcpy(g_database_name, database_name);
+            loaded = KAV_SCAN_OK;
+            extended_database_mode = 1;
+        } else if (has_extension(database_name, ".hdb") ||
+                   has_extension(database_name, ".ndb")) {
+            strcpy(g_database_name, database_name);
+            loaded = KAV_SCAN_OK;
+        } else {
+            MessageBoxA(NULL,
+                        "Erwartet wird eine .dat-, .hdb- oder .ndb-Datei "
+                        "oder ein Datenbankordner.",
+                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            return 1;
+        }
         database_date[0] = '\0';
     }
     if (loaded != KAV_SCAN_OK) {
@@ -378,6 +400,8 @@ int kav_ui_run(HINSTANCE instance, int show_command,
         wsprintfA(g_database_status, "Virendatenbank: %s (%lu Signaturen)",
                   database_date[0] == '\0' ? "unbekannt" : database_date,
                   g_signature_count);
+    } else if (extended_database_mode) {
+        lstrcpyA(g_database_status, "Erweiterte Datenbank (HDB/NDB)");
     } else {
         lstrcpyA(g_database_status, "Virendatenbank: externe Datenbank");
     }

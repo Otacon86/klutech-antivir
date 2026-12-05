@@ -22,6 +22,11 @@ if not exist "CLAMAV\*.cvd" (
     goto failed
 )
 
+<<<<<<< HEAD
+=======
+echo Erzeuge kompakte VIRENDB und erweiterte KAVextended-Datenbank...
+
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 python -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >nul 2>nul
 if not errorlevel 1 goto use_python
 
@@ -46,7 +51,11 @@ set "RESULT=1"
 
 :finish
 if "%RESULT%"=="0" (
+<<<<<<< HEAD
     echo Database update completed successfully.
+=======
+    echo VIRENDB and KAVextended database update completed successfully.
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 ) else (
     echo Database update failed. See the message above.
 )

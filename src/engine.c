@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "kav.h"
@@ -567,14 +568,133 @@ static int has_extension(const char *name, const char *extension)
     return (*left == '\0' && *right == '\0');
 }
 
+static int scan_database_files(const char *file_name,
+                               const char *database_directory,
+                               const char *pattern, int is_hdb,
+                               unsigned long *database_count,
+                               int *match_count,
+                               KavScanProgressCallback callback,
+                               void *context)
+{
+    char search_path[MAX_PATH];
+    char database_path[MAX_PATH];
+    WIN32_FIND_DATAA find_data;
+    HANDLE search;
+    DWORD find_error;
+    int file_matches;
+    int result;
+
+    if (!append_path(search_path, database_directory, pattern)) {
+        fprintf(stderr, "%s: database search path is too long\n",
+                database_directory);
+        return KAV_SCAN_ERROR;
+    }
+    search = FindFirstFileA(search_path, &find_data);
+    if (search == INVALID_HANDLE_VALUE) {
+        find_error = GetLastError();
+        if (find_error == ERROR_FILE_NOT_FOUND ||
+            find_error == ERROR_NO_MORE_FILES) {
+            return KAV_SCAN_OK;
+        }
+        fprintf(stderr, "%s: database enumeration failed (error %lu)\n",
+                search_path, (unsigned long)find_error);
+        return KAV_SCAN_ERROR;
+    }
+
+    result = KAV_SCAN_OK;
+    for (;;) {
+        if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+            (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
+            if (!append_path(database_path, database_directory,
+                             find_data.cFileName)) {
+                fprintf(stderr, "%s: database path is too long\n",
+                        database_directory);
+                result = KAV_SCAN_ERROR;
+                break;
+            }
+            file_matches = 0;
+            if (is_hdb) {
+                result = kav_scan_hdb(file_name, database_path,
+                                      &file_matches, callback, context);
+            } else {
+                result = kav_scan_ndb(file_name, database_path,
+                                      &file_matches, callback, context);
+            }
+            if (result != KAV_SCAN_OK) {
+                break;
+            }
+            if (*match_count > INT_MAX - file_matches) {
+                *match_count = INT_MAX;
+            } else {
+                *match_count += file_matches;
+            }
+            if (*database_count < 0xffffffffUL) {
+                ++(*database_count);
+            }
+        }
+        if (!FindNextFileA(search, &find_data)) {
+            find_error = GetLastError();
+            if (find_error != ERROR_NO_MORE_FILES) {
+                fprintf(stderr,
+                        "%s: database enumeration failed (error %lu)\n",
+                        search_path, (unsigned long)find_error);
+                result = KAV_SCAN_ERROR;
+            }
+            break;
+        }
+    }
+    FindClose(search);
+    return result;
+}
+
+static int scan_clamav_database_directory(
+    const char *file_name, const char *database_directory, int *match_count,
+    KavScanProgressCallback callback, void *context)
+{
+    unsigned long database_count;
+    int result;
+
+    database_count = 0;
+    *match_count = 0;
+    result = scan_database_files(file_name, database_directory, "*.hdb", 1,
+                                 &database_count, match_count, callback,
+                                 context);
+    if (result != KAV_SCAN_OK) {
+        return result;
+    }
+    result = scan_database_files(file_name, database_directory, "*.ndb", 0,
+                                 &database_count, match_count, callback,
+                                 context);
+    if (result != KAV_SCAN_OK) {
+        return result;
+    }
+    if (database_count == 0) {
+        fprintf(stderr, "%s: no HDB or NDB files found\n",
+                database_directory);
+        return KAV_SCAN_ERROR;
+    }
+    return KAV_SCAN_OK;
+}
+
 int kav_scan_file(const char *file_name, const char *database_name,
                   int *match_count, KavScanProgressCallback callback,
                   void *context)
 {
+    DWORD attributes;
+
+    if (database_name == NULL || match_count == NULL) {
+        return KAV_SCAN_ERROR;
+    }
     if (callback != NULL &&
         callback("Lade Signaturen...", file_name, 0, 0, 0, 0,
                  context) != 0) {
         return KAV_SCAN_CANCELLED;
+    }
+    attributes = GetFileAttributesA(database_name);
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        return scan_clamav_database_directory(file_name, database_name,
+                                             match_count, callback, context);
     }
     if (has_extension(database_name, ".hdb")) {
         return kav_scan_hdb(file_name, database_name, match_count,
@@ -601,19 +721,27 @@ static int scan_directory_common(const char *root_path,
 {
     KavTreeScanContext context;
     DWORD attributes;
+    DWORD database_attributes;
     int result;
 
-    if (files_checked == NULL || match_count == NULL) {
+    if (files_checked == NULL || match_count == NULL || root_path == NULL) {
         return KAV_SCAN_ERROR;
     }
     *files_checked = 0;
     *match_count = 0;
-    if (root_path == NULL ||
-        (signatures == NULL &&
-         (database_name == NULL ||
-          (!has_extension(database_name, ".hdb") &&
-           !has_extension(database_name, ".ndb")))) ||
-        (signatures != NULL && signature_count == 0)) {
+    if (signatures == NULL) {
+        if (database_name == NULL) {
+            return KAV_SCAN_ERROR;
+        }
+        if (!has_extension(database_name, ".hdb") &&
+            !has_extension(database_name, ".ndb")) {
+            database_attributes = GetFileAttributesA(database_name);
+            if (database_attributes == INVALID_FILE_ATTRIBUTES ||
+                (database_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                return KAV_SCAN_ERROR;
+            }
+        }
+    } else if (signature_count == 0) {
         return KAV_SCAN_ERROR;
     }
     attributes = GetFileAttributesA(root_path);

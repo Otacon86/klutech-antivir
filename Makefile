@@ -1,6 +1,7 @@
 CC = wcl386
 CFLAGS = -q -bt=nt -bw -mf -4 -os -s -I=include
 LFLAGS = -l=nt_win
+<<<<<<< HEAD
 LIBS = comctl32.lib shell32.lib ole32.lib
 OUT = bin\KAVWIN.exe
 SOURCES = src\main.c src\engine.c src\clamav_db.c src\md5.c src\common\kavsig.c src\ui\main_window.c
@@ -9,6 +10,11 @@ DOS_CFLAGS = -q -bt=dos -ml -3 -os -s -I=include
 DOS_OUT = bin\KAVDOS.EXE
 DOS_SOURCES = src\dos\main.c src\common\kavsig.c
 DOS_HEADERS = include\kavdos.h include\kavsig.h
+=======
+LIBS = comctl32.lib comdlg32.lib shell32.lib ole32.lib
+OUT = bin\KAVWIN.exe
+SOURCES = src\main.c src\engine.c src\clamav_db.c src\md5.c src\common\kavsig.c src\ui\main_window.c
+>>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 
 all: $(OUT)
 

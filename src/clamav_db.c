@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <limits.h>
 #include <string.h>
 #include "kav.h"
 
@@ -61,16 +62,18 @@ static int reader_line(KavLineReader *reader, char *line, unsigned int capacity)
 {
     unsigned int length;
     int status;
+    int too_long;
     unsigned char value;
 
     length = 0;
+    too_long = 0;
     for (;;) {
         status = reader_byte(reader, &value);
         if (status < 0) {
             return status;
         }
         if (status == 0) {
-            if (length == 0) {
+            if (length == 0 && !too_long) {
                 return 0;
             }
             break;
@@ -78,10 +81,18 @@ static int reader_line(KavLineReader *reader, char *line, unsigned int capacity)
         if (value == '\n') {
             break;
         }
+        if (too_long) {
+            continue;
+        }
         if (length + 1 >= capacity) {
-            return KAV_READ_TOO_LONG;
+            too_long = 1;
+            continue;
         }
         line[length++] = (char)value;
+    }
+    if (too_long) {
+        ++reader->line_number;
+        return KAV_READ_TOO_LONG;
     }
     if (length > 0 && line[length - 1] == '\r') {
         --length;
@@ -472,7 +483,9 @@ static int scan_any_offset(const char *path, const unsigned char *pattern,
 
 static void report_match(int *match_count)
 {
-    ++(*match_count);
+    if (*match_count < INT_MAX) {
+        ++(*match_count);
+    }
 }
 
 int kav_scan_hdb(const char *file_name, const char *database_name,
@@ -528,7 +541,9 @@ int kav_scan_hdb(const char *file_name, const char *database_name,
         }
         if (status < 0) {
             fprintf(stderr, "%s:%lu: unreadable or overlong database line\n",
-                    database_name, reader.line_number + 1UL);
+                    database_name,
+                    reader.line_number +
+                    (status == KAV_READ_TOO_LONG ? 0UL : 1UL));
             result = KAV_SCAN_ERROR;
             break;
         }
@@ -583,6 +598,7 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
     int result;
     int pe_checked;
     int pe_file;
+    unsigned long unsupported_rows;
 
     database = open_read(database_name);
     if (database == INVALID_HANDLE_VALUE) {
@@ -603,6 +619,7 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
     result = 0;
     pe_checked = 0;
     pe_file = 0;
+    unsupported_rows = 0;
     for (;;) {
         char *name;
         char *target_text;
@@ -624,6 +641,12 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
         if (status == KAV_READ_CANCELLED) {
             result = KAV_SCAN_CANCELLED;
             break;
+        }
+        if (status == KAV_READ_TOO_LONG) {
+            if (unsupported_rows < 0xffffffffUL) {
+                ++unsupported_rows;
+            }
+            continue;
         }
         if (status < 0) {
             fprintf(stderr, "%s:%lu: unreadable or overlong database line\n",
@@ -659,7 +682,10 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
         pattern_text = field;
         field = strchr(pattern_text, ':');
         if (field != NULL) {
-            *field = '\0';
+            if (unsupported_rows < 0xffffffffUL) {
+                ++unsupported_rows;
+            }
+            continue;
         }
         trim(&target_text);
         trim(&offset_text);
@@ -669,6 +695,9 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
             break;
         }
         if (target_type != 0 && target_type != 1) {
+            if (unsupported_rows < 0xffffffffUL) {
+                ++unsupported_rows;
+            }
             continue;
         }
         if (target_type == 1) {
@@ -688,22 +717,24 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
             any_offset = 1;
             offset = 0;
         } else if (!parse_decimal(offset_text, &offset)) {
-            result = KAV_SCAN_ERROR;
-            break;
+            if (unsupported_rows < 0xffffffffUL) {
+                ++unsupported_rows;
+            }
+            continue;
         } else {
             any_offset = 0;
             if (offset > 0x7fffffffUL) {
-                fprintf(stderr, "%s:%lu: NDB offset exceeds Win32 limit\n",
-                        database_name, reader.line_number);
-                result = KAV_SCAN_ERROR;
-                break;
+                if (unsupported_rows < 0xffffffffUL) {
+                    ++unsupported_rows;
+                }
+                continue;
             }
         }
         if (!parse_pattern(pattern_text, pattern, mask, &pattern_length)) {
-            fprintf(stderr, "%s:%lu: unsupported NDB signature syntax\n",
-                    database_name, reader.line_number);
-            result = KAV_SCAN_ERROR;
-            break;
+            if (unsupported_rows < 0xffffffffUL) {
+                ++unsupported_rows;
+            }
+            continue;
         }
         if (any_offset) {
             matched = scan_any_offset(file_name, pattern, mask,
@@ -727,6 +758,9 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
     if (result == KAV_SCAN_ERROR) {
         fprintf(stderr, "%s:%lu: malformed or unsupported NDB entry\n",
                 database_name, reader.line_number);
+    } else if (result == KAV_SCAN_OK && unsupported_rows != 0) {
+        fprintf(stderr, "%s: skipped %lu unsupported NDB row(s)\n",
+                database_name, unsupported_rows);
     }
     CloseHandle(database);
     return result;
