@@ -233,19 +233,19 @@ static int create_controls(void)
 
     g_status = create_control("STATIC",
                               "KLUTECH ANTIVIR KAV " KAV_VERSION,
-                              SS_LEFT, 8, 8, 444, 18, NULL);
+                              SS_LEFT, 8, 8, 324, 18, NULL);
     g_current_file = create_control("STATIC", g_database_status,
                                     SS_LEFT | SS_PATHELLIPSIS,
-                                    8, 32, 444, 18, NULL);
+                                    8, 30, 324, 18, NULL);
     g_progress = create_control(PROGRESS_CLASSA, "",
-                                0, 8, 58, 380, 18, NULL);
+                                0, 8, 52, 230, 18, NULL);
     g_percent = create_control("STATIC", "0 %",
-                               SS_LEFT, 394, 58, 58, 18, NULL);
+                               SS_LEFT, 246, 52, 58, 18, NULL);
     g_scan_button = create_control("BUTTON", "Scan starten",
-                                   BS_PUSHBUTTON, 8, 94, 96, 25,
+                                   BS_PUSHBUTTON, 8, 84, 96, 25,
                                    (HMENU)KAV_SCAN_BUTTON);
     g_counts = create_control("STATIC", "Geprueft: 0 | Funde: 0",
-                              SS_LEFT, 112, 98, 260, 18, NULL);
+                              SS_LEFT, 112, 88, 220, 18, NULL);
     if (g_status == NULL || g_current_file == NULL ||
         g_progress == NULL || g_percent == NULL ||
         g_scan_button == NULL || g_counts == NULL) {
@@ -398,7 +398,7 @@ int kav_ui_run(HINSTANCE instance, int show_command,
 
     window_style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU |
                    WS_MINIMIZEBOX;
-    SetRect(&window_rect, 0, 0, 460, 160);
+    SetRect(&window_rect, 0, 0, 340, 120);
     AdjustWindowRect(&window_rect, window_style, FALSE);
     window = CreateWindowExA(0, KAV_WINDOW_CLASS, window_title,
                              window_style, CW_USEDEFAULT, CW_USEDEFAULT,

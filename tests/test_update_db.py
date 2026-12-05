@@ -1,0 +1,102 @@
+from contextlib import ExitStack
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from tools import update_db
+
+
+class UpdateDatabaseTests(unittest.TestCase):
+    def test_converts_local_cvd_files_and_preserves_hdb_for_kavwin(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            clamav_dir = root / "CLAMAV"
+            clamav_dir.mkdir()
+            (clamav_dir / "main.cvd").write_bytes(b"main")
+            (clamav_dir / "extra.CVD").write_bytes(b"extra")
+            output = root / "virendb" / "KAVDB.DAT"
+            hdb_output_dir = root / "virendb" / "HDB"
+            commands = []
+
+            def fake_run(arguments, cwd=None, check=False):
+                self.assertEqual(arguments[0], "sigtool")
+                commands.append(arguments)
+                cvd_name = Path(arguments[1].split("=", 1)[1]).name.lower()
+                if cvd_name == "main.cvd":
+                    Path(cwd, "main.ndb").write_text(
+                        "Main.Test:0:*:414243\n",
+                        encoding="ascii",
+                    )
+                    Path(cwd, "main.hdb").write_text(
+                        "a" * 32 + ":5:Main.HDB\n",
+                        encoding="ascii",
+                    )
+                else:
+                    Path(cwd, "extra.ndb").write_text(
+                        "Extra.Test:0:*:444546\n"
+                        "PE.Test:1:*:474849\n",
+                        encoding="ascii",
+                    )
+                    Path(cwd, "extra.hdb").write_text(
+                        "b" * 32 + ":6:Extra.HDB\n",
+                        encoding="ascii",
+                    )
+                return SimpleNamespace(returncode=0)
+
+            with ExitStack() as stack:
+                stack.enter_context(mock.patch.object(update_db, "ROOT", root))
+                stack.enter_context(
+                    mock.patch.object(
+                        update_db, "CLAMAV_DIR", clamav_dir
+                    )
+                )
+                stack.enter_context(mock.patch.object(update_db, "OUTPUT", output))
+                stack.enter_context(
+                    mock.patch.object(
+                        update_db, "HDB_OUTPUT_DIR", hdb_output_dir
+                    )
+                )
+                stack.enter_context(
+                    mock.patch.object(
+                        update_db,
+                        "find_clamav_tool",
+                        side_effect=lambda name: name,
+                    )
+                )
+                stack.enter_context(
+                    mock.patch.object(
+                        update_db.subprocess, "run", side_effect=fake_run
+                    )
+                )
+                self.assertEqual(update_db.main(), 0)
+
+            output_text = output.read_text(encoding="ascii")
+            self.assertTrue(output_text.startswith("# DATE="))
+            self.assertIn("Main.Test=414243\n", output_text)
+            self.assertIn("Extra.Test=444546\n", output_text)
+            self.assertNotIn("PE.Test", output_text)
+            self.assertEqual(len(commands), 2)
+            self.assertEqual(
+                (hdb_output_dir / "KAVH0001.HDB").read_text(encoding="ascii"),
+                "b" * 32 + ":6:Extra.HDB\n",
+            )
+            self.assertEqual(
+                (hdb_output_dir / "KAVH0002.HDB").read_text(encoding="ascii"),
+                "a" * 32 + ":5:Main.HDB\n",
+            )
+
+    def test_reports_when_local_cvd_directory_is_empty(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            clamav_dir = root / "CLAMAV"
+            with mock.patch.object(update_db, "ROOT", root):
+                with mock.patch.object(update_db, "CLAMAV_DIR", clamav_dir):
+                    with self.assertRaisesRegex(RuntimeError, "main.cvd"):
+                        update_db.main()
+            self.assertTrue(clamav_dir.is_dir())
+
+
+if __name__ == "__main__":
+    unittest.main()

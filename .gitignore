@@ -8,8 +8,11 @@ build/
 *.sym
 
 # Large ClamAV database files
+CLAMAV/
 *.cvd
 *.ndb
 
 # Locally stored database collections
 db_win9x/
+update_cache/
+virendb/HDB/

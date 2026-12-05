@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Convert simple, any-file ClamAV NDB patterns to the KAV DAT format."""
+
+import argparse
+from datetime import date
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+from typing import Iterable, Optional, Tuple
+
+
+def _validate_date(source: Path, number: int, value: str) -> None:
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ValueError(f"{source}:{number}: invalid DATE comment")
+    try:
+        date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{source}:{number}: invalid DATE comment") from exc
+
+
+def convert_ndb_files(
+    sources: Iterable[Path],
+    destination: Path,
+    max_signatures: int = 256,
+    database_date: Optional[str] = None,
+) -> Tuple[int, int]:
+    source_files = tuple(Path(source) for source in sources)
+    if not source_files:
+        raise ValueError("at least one input .ndb file is required")
+    if max_signatures < 1:
+        raise ValueError("max_signatures must be greater than zero")
+    if database_date is not None:
+        _validate_date(destination, 0, database_date)
+
+    for source in source_files:
+        if source.resolve() == destination.resolve():
+            raise ValueError("input and output files must be different")
+        if source.suffix.lower() != ".ndb":
+            raise ValueError(f"{source}: input must be an .ndb file")
+
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path = None
+    converted = 0
+    skipped = 0
+    temporary_file = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="ascii",
+        newline="",
+        dir=destination.parent,
+        prefix=destination.name + ".",
+        suffix=".tmp",
+        delete=False,
+    )
+    temporary_path = Path(temporary_file.name)
+    try:
+        with temporary_file as output_file:
+            if database_date is not None:
+                output_file.write(f"# DATE={database_date}\n")
+            for source in source_files:
+                with source.open(
+                    "r", encoding="ascii", errors="strict", newline=""
+                ) as input_file:
+                    for number, line in enumerate(input_file, 1):
+                        row = line.rstrip("\r\n")
+                        if not row:
+                            continue
+                        if row.startswith("#"):
+                            if row.startswith("# DATE="):
+                                date_text = row[7:]
+                                _validate_date(source, number, date_text)
+                                if database_date is None:
+                                    output_file.write(
+                                        f"# DATE={date_text}\n"
+                                    )
+                            continue
+
+                        fields = row.split(":")
+                        if len(fields) < 4:
+                            raise ValueError(
+                                f"{source}:{number}: malformed NDB row"
+                            )
+                        if len(fields) != 4:
+                            skipped += 1
+                            continue
+                        name, target_text, offset, pattern = fields
+                        if not re.fullmatch(r"\d+", target_text):
+                            raise ValueError(
+                                f"{source}:{number}: invalid TargetType"
+                            )
+                        target = int(target_text, 10)
+                        if (
+                            target != 0
+                            or offset != "*"
+                            or not name
+                            or len(name) >= 32
+                            or "=" in name
+                            or len(pattern) == 0
+                            or len(pattern) > 128
+                            or len(pattern) % 2 != 0
+                            or re.fullmatch(r"[0-9A-Fa-f]+", pattern) is None
+                            or converted >= max_signatures
+                        ):
+                            skipped += 1
+                            continue
+
+                        output_file.write(f"{name}={pattern.upper()}\n")
+                        converted += 1
+
+        if converted == 0:
+            raise ValueError(
+                f"{source_files[0]}: no compatible signatures to convert"
+            )
+        os.replace(temporary_path, destination)
+    finally:
+        if temporary_path.exists():
+            temporary_path.unlink()
+    return converted, skipped
+
+
+def convert_ndb(source: Path, destination: Path) -> Tuple[int, int]:
+    return convert_ndb_files((source,), destination)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("input_ndb", type=Path)
+    parser.add_argument("output_dat", type=Path)
+    args = parser.parse_args()
+    if not args.input_ndb.is_file():
+        parser.error(f"input file does not exist: {args.input_ndb}")
+
+    converted, skipped = convert_ndb(args.input_ndb, args.output_dat)
+    print(f"Converted {converted} signatures; skipped {skipped} unsupported rows.")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, UnicodeError, ValueError) as error:
+        print(error, file=sys.stderr)
+        sys.exit(1)
