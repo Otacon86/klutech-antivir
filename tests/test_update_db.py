@@ -9,11 +9,7 @@ from tools import update_db
 
 
 class UpdateDatabaseTests(unittest.TestCase):
-<<<<<<< HEAD
-    def test_converts_local_cvd_files_and_preserves_hdb_for_kavwin(self):
-=======
     def test_builds_compact_and_extended_databases_from_local_cvd_files(self):
->>>>>>> 7137a16 (Add KAVextended workflow and update project files)
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
             clamav_dir = root / "CLAMAV"
@@ -21,11 +17,7 @@ class UpdateDatabaseTests(unittest.TestCase):
             (clamav_dir / "main.cvd").write_bytes(b"main")
             (clamav_dir / "extra.CVD").write_bytes(b"extra")
             output = root / "virendb" / "KAVDB.DAT"
-<<<<<<< HEAD
-            hdb_output_dir = root / "virendb" / "HDB"
-=======
             extended_output_dir = root / "KAVextended"
->>>>>>> 7137a16 (Add KAVextended workflow and update project files)
             commands = []
 
             def fake_run(arguments, cwd=None, check=False):
@@ -63,13 +55,9 @@ class UpdateDatabaseTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(update_db, "OUTPUT", output))
                 stack.enter_context(
                     mock.patch.object(
-<<<<<<< HEAD
-                        update_db, "HDB_OUTPUT_DIR", hdb_output_dir
-=======
                         update_db,
                         "EXTENDED_OUTPUT_DIR",
                         extended_output_dir,
->>>>>>> 7137a16 (Add KAVextended workflow and update project files)
                     )
                 )
                 stack.enter_context(
@@ -93,15 +81,6 @@ class UpdateDatabaseTests(unittest.TestCase):
             self.assertNotIn("PE.Test", output_text)
             self.assertEqual(len(commands), 2)
             self.assertEqual(
-<<<<<<< HEAD
-                (hdb_output_dir / "KAVH0001.HDB").read_text(encoding="ascii"),
-                "b" * 32 + ":6:Extra.HDB\n",
-            )
-            self.assertEqual(
-                (hdb_output_dir / "KAVH0002.HDB").read_text(encoding="ascii"),
-                "a" * 32 + ":5:Main.HDB\n",
-            )
-=======
                 (extended_output_dir / "KAVNDB.NDB").read_text(
                     encoding="ascii"
                 ),
@@ -120,7 +99,6 @@ class UpdateDatabaseTests(unittest.TestCase):
                 len((extended_output_dir / "KAVNDB.NDB").stem), 8
             )
             self.assertFalse((root / "virendb" / "HDB").exists())
->>>>>>> 7137a16 (Add KAVextended workflow and update project files)
 
     def test_reports_when_local_cvd_directory_is_empty(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
