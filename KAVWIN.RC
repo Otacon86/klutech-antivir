@@ -1,0 +1,3 @@
+#include "include\kavres.h"
+
+IDI_KAVWIN ICON "RES\\KAVWIN.ICO"

@@ -14,7 +14,7 @@ class ExtendedDatabaseTests(unittest.TestCase):
             first = source / "first.ndb"
             second = source / "second.ndb"
             hdb = source / "source.hdb"
-            output = root / "KAVextended"
+            output = root / "KAVEXT"
 
             first_rows = [
                 f"Pattern{index}:0:*:{index % 256:02X}"

@@ -9,6 +9,7 @@
 
 #define KAV_LINE_SIZE 4096
 #define KAV_IO_SIZE 4096
+#define KAV_MATCH_NAME_SIZE 128
 
 #define KAV_SCAN_OK 0
 #define KAV_SCAN_CANCELLED 1
@@ -36,6 +37,15 @@ void kav_md5_final(unsigned char digest[16], KavMd5Context *context);
 int kav_scan_file(const char *file_name, const char *database_name,
                   int *match_count, KavScanProgressCallback callback,
                   void *context);
+int kav_scan_file_with_name(const char *file_name, const char *database_name,
+                            int *match_count, char *signature_name,
+                            unsigned int signature_name_size,
+                            KavScanProgressCallback callback, void *context);
+int kav_scan_signature_file(const char *file_name,
+                            const KavSignature *signatures,
+                            unsigned long signature_count,
+                            int *match_count, char *signature_name,
+                            unsigned int signature_name_size);
 int kav_scan_directory(const char *root_path, const char *database_name,
                        unsigned long *files_checked,
                        unsigned long *match_count,
@@ -58,9 +68,17 @@ void kav_free_signatures(KavSignature *signatures);
 int kav_scan_hdb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,
                  void *context);
+int kav_scan_hdb_named(const char *file_name, const char *database_name,
+                       int *match_count, char *signature_name,
+                       unsigned int signature_name_size,
+                       KavScanProgressCallback callback, void *context);
 int kav_scan_ndb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,
                  void *context);
+int kav_scan_ndb_named(const char *file_name, const char *database_name,
+                       int *match_count, char *signature_name,
+                       unsigned int signature_name_size,
+                       KavScanProgressCallback callback, void *context);
 int kav_ui_run(HINSTANCE instance, int show_command,
                const char *database_name);
 

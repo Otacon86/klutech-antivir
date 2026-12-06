@@ -46,6 +46,22 @@ static int append_path(char output[MAX_PATH], const char *parent,
     return 1;
 }
 
+static void copy_signature_name(char *destination, unsigned int capacity,
+                                const char *name)
+{
+    unsigned int length;
+
+    if (destination == NULL || capacity == 0) {
+        return;
+    }
+    length = 0;
+    while (length + 1U < capacity && name[length] != '\0') {
+        destination[length] = name[length];
+        ++length;
+    }
+    destination[length] = '\0';
+}
+
 static int parse_database_date(const char *line, char date[11])
 {
     static const unsigned char month_days[12] = {
@@ -333,6 +349,8 @@ static int scan_file_signatures(const char *file_name,
                                 const KavSignature *signatures,
                                 unsigned long signature_count,
                                 int *match_count,
+                                char *signature_name,
+                                unsigned int signature_name_size,
                                 KavScanProgressCallback callback,
                                 void *context)
 {
@@ -345,6 +363,9 @@ static int scan_file_signatures(const char *file_name,
     int found;
 
     *match_count = 0;
+    if (signature_name != NULL && signature_name_size != 0) {
+        signature_name[0] = '\0';
+    }
     for (index = 0; index < signature_count; ++index) {
         file = fopen(file_name, "rb");
         if (file == NULL) {
@@ -365,6 +386,11 @@ static int scan_file_signatures(const char *file_name,
             found = kav_match_chunk(&signatures[index], prefix, &matched,
                                     buffer, (unsigned int)count);
             if (found) {
+                if (*match_count == 0 && signature_name != NULL &&
+                    signature_name_size != 0) {
+                    copy_signature_name(signature_name, signature_name_size,
+                                        signatures[index].name);
+                }
                 ++(*match_count);
                 break;
             }
@@ -380,6 +406,21 @@ static int scan_file_signatures(const char *file_name,
         fclose(file);
     }
     return KAV_SCAN_OK;
+}
+
+int kav_scan_signature_file(const char *file_name,
+                            const KavSignature *signatures,
+                            unsigned long signature_count,
+                            int *match_count, char *signature_name,
+                            unsigned int signature_name_size)
+{
+    if (file_name == NULL || signatures == NULL || signature_count == 0 ||
+        match_count == NULL) {
+        return KAV_SCAN_ERROR;
+    }
+    return scan_file_signatures(file_name, signatures, signature_count,
+                                match_count, signature_name,
+                                signature_name_size, NULL, NULL);
 }
 
 static int tree_progress(KavTreeScanContext *context, int counting,
@@ -490,7 +531,7 @@ static int scan_directory_tree(KavTreeScanContext *context,
                 if (context->signatures != NULL) {
                     file_result = scan_file_signatures(
                         child_path, context->signatures,
-                        context->signature_count, &file_matches,
+                        context->signature_count, &file_matches, NULL, 0,
                         tree_file_progress, context);
                 } else {
                     file_result = kav_scan_file(child_path,
@@ -573,11 +614,14 @@ static int scan_database_files(const char *file_name,
                                const char *pattern, int is_hdb,
                                unsigned long *database_count,
                                int *match_count,
+                               char *signature_name,
+                               unsigned int signature_name_size,
                                KavScanProgressCallback callback,
                                void *context)
 {
     char search_path[MAX_PATH];
     char database_path[MAX_PATH];
+    char file_signature_name[KAV_MATCH_NAME_SIZE];
     WIN32_FIND_DATAA find_data;
     HANDLE search;
     DWORD find_error;
@@ -613,15 +657,25 @@ static int scan_database_files(const char *file_name,
                 break;
             }
             file_matches = 0;
+            file_signature_name[0] = '\0';
             if (is_hdb) {
-                result = kav_scan_hdb(file_name, database_path,
-                                      &file_matches, callback, context);
+                result = kav_scan_hdb_named(
+                    file_name, database_path, &file_matches,
+                    file_signature_name, sizeof(file_signature_name),
+                    callback, context);
             } else {
-                result = kav_scan_ndb(file_name, database_path,
-                                      &file_matches, callback, context);
+                result = kav_scan_ndb_named(
+                    file_name, database_path, &file_matches,
+                    file_signature_name, sizeof(file_signature_name),
+                    callback, context);
             }
             if (result != KAV_SCAN_OK) {
                 break;
+            }
+            if (*match_count == 0 && file_matches != 0 &&
+                signature_name != NULL && signature_name_size != 0) {
+                copy_signature_name(signature_name, signature_name_size,
+                                    file_signature_name);
             }
             if (*match_count > INT_MAX - file_matches) {
                 *match_count = INT_MAX;
@@ -649,6 +703,7 @@ static int scan_database_files(const char *file_name,
 
 static int scan_clamav_database_directory(
     const char *file_name, const char *database_directory, int *match_count,
+    char *signature_name, unsigned int signature_name_size,
     KavScanProgressCallback callback, void *context)
 {
     unsigned long database_count;
@@ -657,14 +712,14 @@ static int scan_clamav_database_directory(
     database_count = 0;
     *match_count = 0;
     result = scan_database_files(file_name, database_directory, "*.hdb", 1,
-                                 &database_count, match_count, callback,
-                                 context);
+                                 &database_count, match_count, signature_name,
+                                 signature_name_size, callback, context);
     if (result != KAV_SCAN_OK) {
         return result;
     }
     result = scan_database_files(file_name, database_directory, "*.ndb", 0,
-                                 &database_count, match_count, callback,
-                                 context);
+                                 &database_count, match_count, signature_name,
+                                 signature_name_size, callback, context);
     if (result != KAV_SCAN_OK) {
         return result;
     }
@@ -680,10 +735,23 @@ int kav_scan_file(const char *file_name, const char *database_name,
                   int *match_count, KavScanProgressCallback callback,
                   void *context)
 {
+    return kav_scan_file_with_name(file_name, database_name, match_count,
+                                   NULL, 0, callback, context);
+}
+
+int kav_scan_file_with_name(const char *file_name, const char *database_name,
+                            int *match_count, char *signature_name,
+                            unsigned int signature_name_size,
+                            KavScanProgressCallback callback, void *context)
+{
     DWORD attributes;
 
-    if (database_name == NULL || match_count == NULL) {
+    if (database_name == NULL || file_name == NULL || match_count == NULL) {
         return KAV_SCAN_ERROR;
+    }
+    *match_count = 0;
+    if (signature_name != NULL && signature_name_size != 0) {
+        signature_name[0] = '\0';
     }
     if (callback != NULL &&
         callback("Lade Signaturen...", file_name, 0, 0, 0, 0,
@@ -694,15 +762,19 @@ int kav_scan_file(const char *file_name, const char *database_name,
     if (attributes != INVALID_FILE_ATTRIBUTES &&
         (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
         return scan_clamav_database_directory(file_name, database_name,
-                                             match_count, callback, context);
+                                             match_count, signature_name,
+                                             signature_name_size, callback,
+                                             context);
     }
     if (has_extension(database_name, ".hdb")) {
-        return kav_scan_hdb(file_name, database_name, match_count,
-                            callback, context);
+        return kav_scan_hdb_named(file_name, database_name, match_count,
+                                  signature_name, signature_name_size,
+                                  callback, context);
     }
     if (has_extension(database_name, ".ndb")) {
-        return kav_scan_ndb(file_name, database_name, match_count,
-                            callback, context);
+        return kav_scan_ndb_named(file_name, database_name, match_count,
+                                  signature_name, signature_name_size,
+                                  callback, context);
     }
 
     fprintf(stderr, "%s: unsupported database extension (expected .hdb/.ndb)\n",

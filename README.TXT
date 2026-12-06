@@ -26,11 +26,12 @@ Starten Sie KAVWIN.exe. Waehlen Sie ein Laufwerk oder
 Verzeichnis und klicken Sie auf Scan starten. Mit
 Abbrechen koennen Sie den Scan stoppen.
 
-Ohne Datenbankargument verwendet KAVWIN.exe die DAT-
-Dateien in VIRENDB. Die erweiterte HDB/NDB-Datenbank
-liegt im ZIP-Paket unter KAVextended:
+Ohne Datenbankargument verwendet KAVWIN.exe zuerst
+KAVEXT, falls vorhanden, sonst die DAT-Dateien in
+VIRENDB. Die erweiterte HDB/NDB-Datenbank liegt unter
+KAVEXT:
 
-  KAVWIN.exe KAVextended
+  KAVWIN.exe KAVEXT
 
 SIGNATURDATENBANK
 -----------------

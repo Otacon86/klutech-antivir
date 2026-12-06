@@ -488,9 +488,34 @@ static void report_match(int *match_count)
     }
 }
 
+static void store_signature_name(char *destination, unsigned int capacity,
+                                 const char *name)
+{
+    unsigned int length;
+
+    if (destination == NULL || capacity == 0) {
+        return;
+    }
+    length = 0;
+    while (length + 1U < capacity && name[length] != '\0') {
+        destination[length] = name[length];
+        ++length;
+    }
+    destination[length] = '\0';
+}
+
 int kav_scan_hdb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,
                  void *context)
+{
+    return kav_scan_hdb_named(file_name, database_name, match_count, NULL, 0,
+                              callback, context);
+}
+
+int kav_scan_hdb_named(const char *file_name, const char *database_name,
+                       int *match_count, char *signature_name,
+                       unsigned int signature_name_size,
+                       KavScanProgressCallback callback, void *context)
 {
     HANDLE database;
     KavLineReader reader;
@@ -503,6 +528,13 @@ int kav_scan_hdb(const char *file_name, const char *database_name,
     int result;
     int scan_status;
 
+    if (file_name == NULL || database_name == NULL || match_count == NULL) {
+        return KAV_SCAN_ERROR;
+    }
+    *match_count = 0;
+    if (signature_name != NULL && signature_name_size != 0) {
+        signature_name[0] = '\0';
+    }
     scan_status = file_md5(file_name, file_digest, &file_size,
                            callback, context);
     if (scan_status != KAV_SCAN_OK) {
@@ -529,6 +561,7 @@ int kav_scan_hdb(const char *file_name, const char *database_name,
     for (;;) {
         char *first;
         char *second;
+        char *name;
         unsigned long expected_size;
 
         status = reader_line(&reader, line, sizeof(line));
@@ -569,13 +602,19 @@ int kav_scan_hdb(const char *file_name, const char *database_name,
             break;
         }
         *second++ = '\0';
+        name = second;
         trim(&first);
+        trim(&name);
         if (!parse_decimal(first, &expected_size)) {
             result = KAV_SCAN_ERROR;
             break;
         }
         if (expected_size == file_size &&
             memcmp(expected_digest, file_digest, 16) == 0) {
+            if (*match_count == 0) {
+                store_signature_name(signature_name, signature_name_size,
+                                     name);
+            }
             report_match(match_count);
         }
     }
@@ -591,6 +630,15 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,
                  void *context)
 {
+    return kav_scan_ndb_named(file_name, database_name, match_count, NULL, 0,
+                              callback, context);
+}
+
+int kav_scan_ndb_named(const char *file_name, const char *database_name,
+                       int *match_count, char *signature_name,
+                       unsigned int signature_name_size,
+                       KavScanProgressCallback callback, void *context)
+{
     HANDLE database;
     KavLineReader reader;
     char line[KAV_LINE_SIZE];
@@ -600,6 +648,13 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
     int pe_file;
     unsigned long unsupported_rows;
 
+    if (file_name == NULL || database_name == NULL || match_count == NULL) {
+        return KAV_SCAN_ERROR;
+    }
+    *match_count = 0;
+    if (signature_name != NULL && signature_name_size != 0) {
+        signature_name[0] = '\0';
+    }
     database = open_read(database_name);
     if (database == INVALID_HANDLE_VALUE) {
         return KAV_SCAN_ERROR;
@@ -752,6 +807,10 @@ int kav_scan_ndb(const char *file_name, const char *database_name,
             break;
         }
         if (matched) {
+            if (*match_count == 0) {
+                store_signature_name(signature_name, signature_name_size,
+                                     name);
+            }
             report_match(match_count);
         }
     }

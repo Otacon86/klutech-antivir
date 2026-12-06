@@ -17,7 +17,7 @@ class UpdateDatabaseTests(unittest.TestCase):
             (clamav_dir / "main.cvd").write_bytes(b"main")
             (clamav_dir / "extra.CVD").write_bytes(b"extra")
             output = root / "virendb" / "KAVDB.DAT"
-            extended_output_dir = root / "KAVextended"
+            extended_output_dir = root / "KAVEXT"
             commands = []
 
             def fake_run(arguments, cwd=None, check=False):

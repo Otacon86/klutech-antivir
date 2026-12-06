@@ -21,7 +21,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 CLAMAV_DIR = ROOT / "CLAMAV"
 OUTPUT = ROOT / "virendb" / "KAVDB.DAT"
-EXTENDED_OUTPUT_DIR = ROOT / "KAVextended"
+EXTENDED_OUTPUT_DIR = ROOT / "KAVEXT"
 MAX_DOS_SIGNATURES = 256
 
 

@@ -4,6 +4,7 @@
 #include <shlobj.h>
 #include <objbase.h>
 #include "kav.h"
+#include "kavres.h"
 
 #define KAV_WINDOW_CLASS "KAVMainWindow"
 #define KAV_SCAN_BUTTON 1001
@@ -409,7 +410,13 @@ int kav_ui_run(HINSTANCE instance, int show_command,
     memset(&window_class, 0, sizeof(window_class));
     window_class.lpfnWndProc = kav_window_proc;
     window_class.hInstance = instance;
-    window_class.hIcon = LoadIconA(NULL, IDI_APPLICATION);
+    window_class.hIcon = LoadIconA(instance, MAKEINTRESOURCEA(IDI_KAVWIN));
+    if (window_class.hIcon == NULL) {
+        MessageBoxA(NULL, "KAVWIN-Icon konnte nicht geladen werden.",
+                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        kav_free_signatures(g_signatures);
+        return 1;
+    }
     window_class.hCursor = LoadCursorA(NULL, IDC_ARROW);
     window_class.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1);
     window_class.lpszClassName = KAV_WINDOW_CLASS;

@@ -78,7 +78,7 @@ def build_extended_database(ndb_sources, hdb_sources, output_dir: Path):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix="kavextended-", dir=str(output_dir.parent)
+        prefix="kavext-", dir=str(output_dir.parent)
     ) as temporary_directory:
         staging = Path(temporary_directory)
         staged_hdb = staging / EXTENDED_HDB_FILENAME

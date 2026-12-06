@@ -52,12 +52,20 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
                    LPSTR command_line, int show_command)
 {
     char database_name[MAX_PATH];
+    DWORD attributes;
 
     (void)previous_instance;
     if (!parse_database_argument(command_line, database_name)) {
         MessageBoxA(NULL, "Aufruf: KAVWIN [Signaturdatenbank]",
                     KAV_APP_NAME, MB_OK | MB_ICONERROR);
         return 1;
+    }
+    if (database_name[0] == '\0') {
+        attributes = GetFileAttributesA("KAVEXT");
+        if (attributes != INVALID_FILE_ATTRIBUTES &&
+            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+            lstrcpyA(database_name, "KAVEXT");
+        }
     }
     return kav_ui_run(instance, show_command,
                       database_name[0] == '\0' ? NULL : database_name);

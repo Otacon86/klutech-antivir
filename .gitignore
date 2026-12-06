@@ -14,7 +14,6 @@ CLAMAV/
 *.ndb
 
 # Locally stored database collections
-db_win9x/
 update_cache/
 virendb/HDB/
-KAVextended/
+KAVEXT/

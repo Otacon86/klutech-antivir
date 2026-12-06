@@ -20,10 +20,24 @@ typedef struct KavDosDirectoryFrame {
 } KavDosDirectoryFrame;
 
 static KavDosDirectoryFrame directory_stack[KAV_DOS_MAX_DEPTH + 1];
-static KavSignature signatures[KAV_DOS_MAX_SIGNATURES];
-static unsigned int signature_count;
+static unsigned char database_buffer[KAV_DOS_DATABASE_BUFFER_SIZE];
+static unsigned char scan_buffer[KAV_DOS_SCAN_BUFFER_SIZE];
+static unsigned long signature_count;
 static char signature_date[11];
 static char file_date[11];
+
+typedef struct KavDosLineReader {
+    FILE *file;
+    unsigned int position;
+    unsigned int available;
+    int eof;
+} KavDosLineReader;
+
+static int scan_database_file_for_file(const char *file_name,
+                                       const char *database_name,
+                                       unsigned long *file_findings);
+static int scan_default_database_for_file(const char *file_name,
+                                          unsigned long *file_findings);
 
 static int cancel_requested(void)
 {
@@ -58,12 +72,42 @@ static int append_path(char *result, unsigned int result_size,
     return 1;
 }
 
-static int read_line(FILE *file, char *line, unsigned int line_size)
+static int next_database_character(KavDosLineReader *reader)
+{
+    size_t count;
+
+    if (reader->position >= reader->available) {
+        if (reader->eof) {
+            return -1;
+        }
+        count = fread(database_buffer, 1, sizeof(database_buffer),
+                      reader->file);
+        reader->position = 0;
+        reader->available = (unsigned int)count;
+        if (count == 0) {
+            reader->eof = 1;
+            return ferror(reader->file) ? -2 : -1;
+        }
+    }
+    return database_buffer[reader->position++];
+}
+
+static void init_database_reader(KavDosLineReader *reader, FILE *file)
+{
+    reader->file = file;
+    reader->position = 0;
+    reader->available = 0;
+    reader->eof = 0;
+}
+
+static int read_database_line(KavDosLineReader *reader, char *line,
+                              unsigned int line_size)
 {
     unsigned int length;
     unsigned int characters;
     int character;
     int too_long;
+    int read_status;
 
     length = 0;
     characters = 0;
@@ -72,9 +116,9 @@ static int read_line(FILE *file, char *line, unsigned int line_size)
         if ((characters & 0x7fU) == 0 && cancel_requested()) {
             return KAV_DOS_SCAN_CANCELLED;
         }
-        character = fgetc(file);
-        if (character == EOF) {
-            if (ferror(file)) {
+        read_status = next_database_character(reader);
+        if (read_status < 0) {
+            if (read_status == -2) {
                 return -1;
             }
             if (length == 0 && !too_long) {
@@ -82,6 +126,7 @@ static int read_line(FILE *file, char *line, unsigned int line_size)
             }
             break;
         }
+        character = read_status;
         characters++;
         if (character == '\n') {
             break;
@@ -107,7 +152,6 @@ static int file_has_signature(const char *file_name,
                               const KavSignature *signature)
 {
     FILE *file;
-    unsigned char buffer[1024];
     unsigned int prefix[KAV_SIGNATURE_SIZE];
     unsigned int matched;
     size_t count;
@@ -125,13 +169,13 @@ static int file_has_signature(const char *file_name,
             fclose(file);
             return KAV_DOS_SCAN_CANCELLED;
         }
-        count = fread(buffer, 1, sizeof(buffer), file);
-        if (kav_match_chunk(signature, prefix, &matched, buffer,
+        count = fread(scan_buffer, 1, sizeof(scan_buffer), file);
+        if (kav_match_chunk(signature, prefix, &matched, scan_buffer,
                             (unsigned int)count)) {
             fclose(file);
             return 1;
         }
-        if (count < sizeof(buffer)) {
+        if (count < sizeof(scan_buffer)) {
             if (ferror(file)) {
                 printf("Lesefehler: %s\n", file_name);
                 fclose(file);
@@ -148,26 +192,12 @@ static int file_has_signature(const char *file_name,
 static int scan_file(const char *file_name, KavDosScanState *state,
                      unsigned long *file_findings)
 {
-    const KavSignature *signature;
-    unsigned int index;
-    int found;
-
     *file_findings = 0;
-    for (index = 0; index < state->signature_count; ++index) {
-        signature = &state->signatures[index];
-        found = file_has_signature(file_name, signature);
-        if (found == KAV_DOS_SCAN_CANCELLED) {
-            return KAV_DOS_SCAN_CANCELLED;
-        }
-        if (found < 0) {
-            return -1;
-        }
-        if (found > 0) {
-            (*file_findings)++;
-            printf("FUND: %s  [%s]\n", signature->name, file_name);
-        }
+    if (state->database_name != NULL) {
+        return scan_database_file_for_file(file_name, state->database_name,
+                                           file_findings);
     }
-    return 0;
+    return scan_default_database_for_file(file_name, file_findings);
 }
 
 static int parse_date_comment(const char *line, char date[11])
@@ -246,6 +276,7 @@ static void get_file_date(const char *path, char date[11])
 static int load_database_file(const char *database_name)
 {
     FILE *database;
+    KavDosLineReader reader;
     char line[KAV_DOS_LINE_SIZE];
     char current_date[11];
     KavSignature signature;
@@ -262,8 +293,10 @@ static int load_database_file(const char *database_name)
     current_date[0] = '\0';
     get_file_date(database_name, current_date);
     keep_latest_date(file_date, current_date);
+    init_database_reader(&reader, database);
     line_number = 0;
-    while ((line_result = read_line(database, line, sizeof(line))) > 0) {
+    while ((line_result = read_database_line(&reader, line,
+                                              sizeof(line))) > 0) {
         line_number++;
         if (line[0] == '#') {
             parsed = parse_date_comment(line, current_date);
@@ -292,7 +325,7 @@ static int load_database_file(const char *database_name)
                 fclose(database);
                 return -1;
             }
-            signatures[signature_count++] = signature;
+            ++signature_count;
         }
     }
     if (line_result == KAV_DOS_SCAN_CANCELLED) {
@@ -300,7 +333,11 @@ static int load_database_file(const char *database_name)
         return KAV_DOS_SCAN_CANCELLED;
     }
     if (line_result < 0) {
-        printf("Signaturdatei enthaelt eine zu lange Zeile oder einen Lesefehler\n");
+        if (ferror(database)) {
+            printf("%s: Lesefehler in Signaturdatei.\n", database_name);
+        } else {
+            printf("%s: Signaturzeile ist zu lang.\n", database_name);
+        }
         fclose(database);
         return -1;
     }
@@ -315,6 +352,7 @@ static int load_default_database(void)
     unsigned int attributes;
     int find_result;
     int loaded;
+    int load_result;
 
     attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH;
     find_result = _dos_findfirst("virendb\\*.dat", attributes, &entry);
@@ -327,8 +365,134 @@ static int load_default_database(void)
     do {
         if ((entry.attrib & _A_SUBDIR) == 0 &&
             append_path(path, sizeof(path), "virendb", entry.name)) {
-            if (load_database_file(path) != 0) {
+            load_result = load_database_file(path);
+            if (load_result != 0) {
+                return load_result;
+            }
+            ++loaded;
+        }
+        find_result = _dos_findnext(&entry);
+    } while (find_result == 0);
+    if (find_result != 18) {
+        printf("Fehler beim Lesen von virendb (DOS-Fehler %d).\n",
+               find_result);
+        return -1;
+    }
+    if (loaded == 0) {
+        printf("Keine lesbaren .dat-Dateien in virendb gefunden.\n");
+        return -1;
+    }
+    return 0;
+}
+
+static int scan_database_file_for_file(const char *file_name,
+                                       const char *database_name,
+                                       unsigned long *file_findings)
+{
+    FILE *database;
+    KavDosLineReader reader;
+    char line[KAV_DOS_LINE_SIZE];
+    char date[11];
+    KavSignature signature;
+    unsigned long line_number;
+    int line_result;
+    int parsed;
+    int found;
+
+    database = fopen(database_name, "r");
+    if (database == NULL) {
+        printf("Signaturdatei nicht lesbar: %s (errno %d)\n",
+               database_name, errno);
+        return -1;
+    }
+    init_database_reader(&reader, database);
+    line_number = 0;
+    while ((line_result = read_database_line(&reader, line,
+                                              sizeof(line))) > 0) {
+        ++line_number;
+        if (line[0] == '#') {
+            if (parse_date_comment(line, date) < 0) {
+                printf("%s:%lu: ungueltiges Datenbank-Datum\n",
+                       database_name, line_number);
+                fclose(database);
                 return -1;
+            }
+            continue;
+        }
+        parsed = kav_parse_signature(line, &signature);
+        if (parsed < 0) {
+            printf("%s:%lu: ungueltige Signaturzeile\n",
+                   database_name, line_number);
+            fclose(database);
+            return -1;
+        }
+        if (parsed == 0) {
+            continue;
+        }
+        found = file_has_signature(file_name, &signature);
+        if (found == KAV_DOS_SCAN_CANCELLED) {
+            fclose(database);
+            return KAV_DOS_SCAN_CANCELLED;
+        }
+        if (found < 0) {
+            fclose(database);
+            return -1;
+        }
+        if (found > 0) {
+            ++(*file_findings);
+            printf("FUND: %s  [%s]\n", signature.name, file_name);
+        }
+    }
+    if (line_result == KAV_DOS_SCAN_CANCELLED) {
+        fclose(database);
+        return KAV_DOS_SCAN_CANCELLED;
+    }
+    if (line_result < 0) {
+        if (ferror(database)) {
+            printf("%s: Lesefehler in Signaturdatei.\n", database_name);
+        } else {
+            printf("%s: Signaturzeile ist zu lang.\n", database_name);
+        }
+        fclose(database);
+        return -1;
+    }
+    if (fclose(database) != 0) {
+        printf("%s: Fehler beim Schliessen der Signaturdatei.\n",
+               database_name);
+        return -1;
+    }
+    return 0;
+}
+
+static int scan_default_database_for_file(const char *file_name,
+                                          unsigned long *file_findings)
+{
+    struct find_t entry;
+    char path[KAV_DOS_PATH_SIZE];
+    unsigned int attributes;
+    int find_result;
+    int scan_result;
+    int loaded;
+
+    attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH;
+    find_result = _dos_findfirst("virendb\\*.dat", attributes, &entry);
+    if (find_result != 0) {
+        printf("Keine Signaturdateien in virendb\\*.dat lesbar "
+               "(DOS-Fehler %d).\n", find_result);
+        return -1;
+    }
+    loaded = 0;
+    do {
+        if ((entry.attrib & _A_SUBDIR) == 0) {
+            if (!append_path(path, sizeof(path), "virendb", entry.name)) {
+                printf("Pfad zur Signaturdatei ist zu lang: %s\n",
+                       entry.name);
+                return -1;
+            }
+            scan_result = scan_database_file_for_file(file_name, path,
+                                                       file_findings);
+            if (scan_result != 0) {
+                return scan_result;
             }
             ++loaded;
         }
@@ -518,13 +682,11 @@ int main(int argc, char **argv)
     if (signature_date[0] == '\0') {
         keep_latest_date(signature_date, file_date);
     }
-    printf("Virendatenbank: %s (%u Signaturen)\n",
+    printf("Virendatenbank: %s (%lu Signaturen)\n",
            signature_date[0] == '\0' ? "unbekannt" : signature_date,
            signature_count);
 
     state.database_name = argc == 3 ? database_path : NULL;
-    state.signatures = signatures;
-    state.signature_count = signature_count;
     state.files_checked = 0;
     state.findings = 0;
     state.cancelled = 0;
