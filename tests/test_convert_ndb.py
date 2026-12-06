@@ -69,6 +69,31 @@ class ConvertNdbTests(unittest.TestCase):
                 "# DATE=2026-12-05\nOne=AA\nTwo=BB\n",
             )
 
+    def test_enforces_byte_limit_without_a_signature_count_limit(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            source = root / "input.ndb"
+            destination = root / "mini.dat"
+            source.write_text(
+                "One:0:*:AA\nTwo:0:*:BB\nThree:0:*:CC\n",
+                encoding="ascii",
+            )
+
+            converted, skipped = convert_ndb_files(
+                (source,),
+                destination,
+                max_signatures=None,
+                database_date="2026-12-05",
+                max_output_bytes=32,
+            )
+
+            self.assertEqual((converted, skipped), (2, 1))
+            self.assertEqual(destination.stat().st_size, 32)
+            self.assertEqual(
+                destination.read_text(encoding="ascii"),
+                "# DATE=2026-12-05\nOne=AA\nTwo=BB\n",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

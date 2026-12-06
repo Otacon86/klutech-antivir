@@ -22,6 +22,9 @@ typedef int (*KavScanProgressCallback)(const char *status,
                                        unsigned long files_checked,
                                        unsigned long matches,
                                        void *context);
+typedef void (*KavScanFindingCallback)(const char *file_name,
+                                       const char *signature_name,
+                                       void *context);
 
 typedef struct KavMd5Context {
     unsigned long state[4];
@@ -50,6 +53,14 @@ int kav_scan_directory(const char *root_path, const char *database_name,
                        unsigned long *files_checked,
                        unsigned long *match_count,
                        KavScanProgressCallback callback, void *context);
+int kav_scan_directory_ex(const char *root_path, const char *database_name,
+                          unsigned long *files_checked,
+                          unsigned long *match_count,
+                          unsigned long *files_skipped,
+                          KavScanProgressCallback callback,
+                          void *callback_context,
+                          KavScanFindingCallback finding_callback,
+                          void *finding_context);
 int kav_scan_signature_directory(const char *root_path,
                                  const KavSignature *signatures,
                                  unsigned long signature_count,
@@ -57,6 +68,12 @@ int kav_scan_signature_directory(const char *root_path,
                                  unsigned long *match_count,
                                  KavScanProgressCallback callback,
                                  void *context);
+int kav_scan_signature_directory_ex(
+    const char *root_path, const KavSignature *signatures,
+    unsigned long signature_count, unsigned long *files_checked,
+    unsigned long *match_count, unsigned long *files_skipped,
+    KavScanProgressCallback callback, void *callback_context,
+    KavScanFindingCallback finding_callback, void *finding_context);
 int kav_load_signature_file(const char *database_name,
                             KavSignature **signatures,
                             unsigned long *signature_count,

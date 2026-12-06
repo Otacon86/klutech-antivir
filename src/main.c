@@ -27,17 +27,27 @@ static int extended_directory(const char *parent,
                               char database_name[MAX_PATH])
 {
     DWORD attributes;
-    char candidate[MAX_PATH];
+    char database_directory[MAX_PATH];
+    char database_file[MAX_PATH];
+    int has_hdb;
+    int has_ndb;
 
-    if (!append_path(candidate, parent, "KAVEXT")) {
+    if (!append_path(database_directory, parent, "VIRENDB")) {
         return 0;
     }
-    attributes = GetFileAttributesA(candidate);
+    attributes = GetFileAttributesA(database_directory);
     if (attributes == INVALID_FILE_ATTRIBUTES ||
         (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
         return 0;
     }
-    lstrcpynA(database_name, candidate, MAX_PATH);
+    has_hdb = append_path(database_file, database_directory, "KAVEXT.HDB") &&
+              GetFileAttributesA(database_file) != INVALID_FILE_ATTRIBUTES;
+    has_ndb = append_path(database_file, database_directory, "KAVEXT.NDB") &&
+              GetFileAttributesA(database_file) != INVALID_FILE_ATTRIBUTES;
+    if (!has_hdb && !has_ndb) {
+        return 0;
+    }
+    lstrcpynA(database_name, database_directory, MAX_PATH);
     return 1;
 }
 
@@ -50,11 +60,12 @@ static int select_extended_database(char database_name[MAX_PATH])
     DWORD length;
     DWORD attributes;
 
-    attributes = GetFileAttributesA("KAVEXT");
+    attributes = GetFileAttributesA("VIRENDB");
     if (attributes != INVALID_FILE_ATTRIBUTES &&
         (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        lstrcpynA(database_name, "KAVEXT", MAX_PATH);
-        return 1;
+        if (extended_directory("", database_name)) {
+            return 1;
+        }
     }
     length = GetModuleFileNameA(NULL, executable, MAX_PATH);
     if (length == 0 || length >= MAX_PATH) {

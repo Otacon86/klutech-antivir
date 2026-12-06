@@ -23,14 +23,17 @@ def _validate_date(source: Path, number: int, value: str) -> None:
 def convert_ndb_files(
     sources: Iterable[Path],
     destination: Path,
-    max_signatures: int = 256,
+    max_signatures: Optional[int] = 256,
     database_date: Optional[str] = None,
+    max_output_bytes: Optional[int] = None,
 ) -> Tuple[int, int]:
     source_files = tuple(Path(source) for source in sources)
     if not source_files:
         raise ValueError("at least one input .ndb file is required")
-    if max_signatures < 1:
+    if max_signatures is not None and max_signatures < 1:
         raise ValueError("max_signatures must be greater than zero")
+    if max_output_bytes is not None and max_output_bytes < 1:
+        raise ValueError("max_output_bytes must be greater than zero")
     if database_date is not None:
         _validate_date(destination, 0, database_date)
 
@@ -44,6 +47,7 @@ def convert_ndb_files(
     temporary_path = None
     converted = 0
     skipped = 0
+    output_size = 0
     temporary_file = tempfile.NamedTemporaryFile(
         mode="w",
         encoding="ascii",
@@ -57,7 +61,14 @@ def convert_ndb_files(
     try:
         with temporary_file as output_file:
             if database_date is not None:
-                output_file.write(f"# DATE={database_date}\n")
+                date_line = f"# DATE={database_date}\n"
+                if (
+                    max_output_bytes is not None
+                    and len(date_line) > max_output_bytes
+                ):
+                    raise ValueError("database header exceeds output size limit")
+                output_file.write(date_line)
+                output_size += len(date_line)
             for source in source_files:
                 with source.open(
                     "r", encoding="ascii", errors="strict", newline=""
@@ -71,9 +82,18 @@ def convert_ndb_files(
                                 date_text = row[7:]
                                 _validate_date(source, number, date_text)
                                 if database_date is None:
-                                    output_file.write(
-                                        f"# DATE={date_text}\n"
-                                    )
+                                    date_line = f"# DATE={date_text}\n"
+                                    if (
+                                        max_output_bytes is not None
+                                        and output_size + len(date_line)
+                                        > max_output_bytes
+                                    ):
+                                        raise ValueError(
+                                            "database header exceeds output "
+                                            "size limit"
+                                        )
+                                    output_file.write(date_line)
+                                    output_size += len(date_line)
                             continue
 
                         fields = row.split(":")
@@ -100,12 +120,24 @@ def convert_ndb_files(
                             or len(pattern) > 128
                             or len(pattern) % 2 != 0
                             or re.fullmatch(r"[0-9A-Fa-f]+", pattern) is None
-                            or converted >= max_signatures
+                            or (
+                                max_signatures is not None
+                                and converted >= max_signatures
+                            )
                         ):
                             skipped += 1
                             continue
 
-                        output_file.write(f"{name}={pattern.upper()}\n")
+                        signature_line = f"{name}={pattern.upper()}\n"
+                        if (
+                            max_output_bytes is not None
+                            and output_size + len(signature_line)
+                            > max_output_bytes
+                        ):
+                            skipped += 1
+                            continue
+                        output_file.write(signature_line)
+                        output_size += len(signature_line)
                         converted += 1
 
         if converted == 0:

@@ -12,17 +12,30 @@ import tempfile
 
 if __package__:
     from .convert_ndb import convert_ndb_files
-    from .filter_db import build_extended_database
+    from .filter_db import (
+        EXTENDED_HDB_FILENAME,
+        EXTENDED_NDB_FILENAME,
+        build_extended_database,
+    )
 else:
     from convert_ndb import convert_ndb_files
-    from filter_db import build_extended_database
+    from filter_db import (
+        EXTENDED_HDB_FILENAME,
+        EXTENDED_NDB_FILENAME,
+        build_extended_database,
+    )
 
 
 ROOT = Path(__file__).resolve().parents[1]
 CLAMAV_DIR = ROOT / "CLAMAV"
-OUTPUT = ROOT / "virendb" / "KAVDB.DAT"
-EXTENDED_OUTPUT_DIR = ROOT / "KAVEXT"
-MAX_DOS_SIGNATURES = 256
+VIRENDB_DIR = ROOT / "VIRENDB"
+DOS_OUTPUT_NAME = "KAVDOS.DAT"
+MINI_OUTPUT_NAME = "KAVWMINI.DAT"
+EXTENDED_HDB_NAME = "KAVEXT.HDB"
+EXTENDED_NDB_NAME = "KAVEXT.NDB"
+MAX_DOS_SIGNATURES = 4096
+MAX_DOS_DATABASE_BYTES = 262_144
+MAX_MINI_DATABASE_BYTES = 1_228_800
 
 
 def find_clamav_tool(name: str) -> str:
@@ -106,7 +119,7 @@ def unpack_cvd_files(sigtool: str, databases: list):
 def main() -> int:
     if sys.version_info < (3, 8):
         raise RuntimeError("Python 3.8 or newer is required")
-    ROOT.joinpath("virendb").mkdir(parents=True, exist_ok=True)
+    VIRENDB_DIR.mkdir(parents=True, exist_ok=True)
     CLAMAV_DIR.mkdir(parents=True, exist_ok=True)
     databases = find_cvd_files()
     if not databases:
@@ -119,29 +132,89 @@ def main() -> int:
     print(f"Processing {len(databases)} local CVD file(s) from {CLAMAV_DIR}...")
     database_date = date.today().isoformat()
     with unpack_cvd_files(sigtool, databases) as (ndb_files, hdb_files):
-        extended_hdb_count, extended_ndb_count = build_extended_database(
-            ndb_files, hdb_files, EXTENDED_OUTPUT_DIR
-        )
-        if ndb_files:
-            converted, skipped = convert_ndb_files(
+        if not ndb_files:
+            raise RuntimeError(
+                "No NDB files were extracted; KAVDOS.DAT and "
+                "KAVWMINI.DAT cannot be regenerated."
+            )
+        with tempfile.TemporaryDirectory(
+            prefix="kavdb-", dir=str(VIRENDB_DIR)
+        ) as temporary_directory:
+            staging = Path(temporary_directory)
+            extended_staging = staging / "EXT"
+            extended_hdb_count, extended_ndb_count = (
+                build_extended_database(
+                    ndb_files, hdb_files, extended_staging
+                )
+            )
+            dos_staging = staging / DOS_OUTPUT_NAME
+            mini_staging = staging / MINI_OUTPUT_NAME
+            dos_converted, dos_skipped = convert_ndb_files(
                 ndb_files,
-                OUTPUT,
+                dos_staging,
                 max_signatures=MAX_DOS_SIGNATURES,
                 database_date=database_date,
+                max_output_bytes=MAX_DOS_DATABASE_BYTES,
             )
-        else:
-            converted, skipped = 0, 0
-            print(f"No NDB files extracted; leaving {OUTPUT} unchanged.")
+            dos_size = dos_staging.stat().st_size
+            if dos_size > MAX_DOS_DATABASE_BYTES:
+                raise RuntimeError(
+                    f"{DOS_OUTPUT_NAME} exceeds "
+                    f"{MAX_DOS_DATABASE_BYTES} bytes"
+                )
+            mini_converted, mini_skipped = convert_ndb_files(
+                ndb_files,
+                mini_staging,
+                max_signatures=None,
+                database_date=database_date,
+                max_output_bytes=MAX_MINI_DATABASE_BYTES,
+            )
+            mini_size = mini_staging.stat().st_size
+            if mini_size > MAX_MINI_DATABASE_BYTES:
+                raise RuntimeError(
+                    f"{MINI_OUTPUT_NAME} exceeds "
+                    f"{MAX_MINI_DATABASE_BYTES} bytes"
+                )
+
+            extended_outputs = (
+                (EXTENDED_HDB_FILENAME, EXTENDED_HDB_NAME),
+                (EXTENDED_NDB_FILENAME, EXTENDED_NDB_NAME),
+            )
+            for source_name, output_name in extended_outputs:
+                source = extended_staging / source_name
+                destination = VIRENDB_DIR / output_name
+                if source.is_file():
+                    os.replace(str(source), str(destination))
+                elif destination.exists():
+                    destination.unlink()
+            os.replace(str(dos_staging), str(VIRENDB_DIR / DOS_OUTPUT_NAME))
+            os.replace(
+                str(mini_staging), str(VIRENDB_DIR / MINI_OUTPUT_NAME)
+            )
+
+    for legacy_name in ("KAVDB.DAT", "KAVHDB.HDB", "KAVNDB.NDB"):
+        legacy_path = VIRENDB_DIR / legacy_name
+        if legacy_path.exists():
+            legacy_path.unlink()
+
     print(
-        f"Created {converted} signatures; skipped {skipped} unsupported "
-        f"or over-limit rows."
+        f"Created {VIRENDB_DIR / EXTENDED_HDB_NAME} "
+        f"({extended_hdb_count} HDB file(s)) and "
+        f"{VIRENDB_DIR / EXTENDED_NDB_NAME} "
+        f"({extended_ndb_count} NDB file(s))."
     )
     print(
-        f"Created {EXTENDED_OUTPUT_DIR} with {extended_hdb_count} HDB and "
-        f"{extended_ndb_count} NDB source file(s); records are unfiltered."
+        f"Created {VIRENDB_DIR / DOS_OUTPUT_NAME} with {dos_converted} "
+        f"signatures; skipped {dos_skipped} unsupported or over-limit rows; "
+        f"{dos_size} of {MAX_DOS_DATABASE_BYTES} bytes."
+    )
+    print(
+        f"Created {VIRENDB_DIR / MINI_OUTPUT_NAME} with {mini_converted} "
+        f"signatures; skipped {mini_skipped} unsupported or over-limit rows; "
+        f"{mini_size} of {MAX_MINI_DATABASE_BYTES} bytes."
     )
     print(f"Database date: {database_date}")
-    print(f"Output: {OUTPUT}")
+    print(f"Output directory: {VIRENDB_DIR}")
     return 0
 
 

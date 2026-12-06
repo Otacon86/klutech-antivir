@@ -13,10 +13,13 @@ Starten Sie KAVDOS.EXE mit einem Verzeichnispfad:
   KAVDOS C:\DATEIEN
 
 Der Scanner durchsucht auch Unterverzeichnisse. ESC
-bricht den Scan ab. Verwenden Sie DOS-konforme 8.3-Namen.
+bricht den Scan ab. Am Ende erscheint eine Zusammenfassung
+mit geprueften/uebersprungenen Dateien und bis zu acht
+Funddetails; ein kurzer PC-Speaker-Ton meldet das Scan-Ende.
+Verwenden Sie DOS-konforme 8.3-Namen.
 
-Ohne Datenbankargument werden die Dateien VIRENDB\*.DAT
-aus dem aktuellen Arbeitsverzeichnis geladen. Optional:
+Ohne Datenbankargument wird VIRENDB\KAVDOS.DAT aus dem
+aktuellen Arbeitsverzeichnis geladen. Optional:
 
   KAVDOS C:\DATEIEN C:\SIGNATUR\BASIC.DAT
 
@@ -24,14 +27,19 @@ WINDOWS 95/98
 -------------
 Starten Sie KAVWIN.exe. Waehlen Sie ein Laufwerk oder
 Verzeichnis und klicken Sie auf Scan starten. Mit
-Abbrechen koennen Sie den Scan stoppen.
+Abbrechen koennen Sie den Scan stoppen. Der Ergebnisdialog
+zeigt gepruefte/uebersprungene Dateien und bis zu zwoelf
+Fundpfade mit Signaturnamen.
 
 Ohne Datenbankargument verwendet KAVWIN.exe zuerst
-KAVEXT, falls vorhanden, sonst die DAT-Dateien in
-VIRENDB. Die erweiterte HDB/NDB-Datenbank liegt unter
-KAVEXT:
+VIRENDB\KAVEXT.HDB und VIRENDB\KAVEXT.NDB, falls
+vorhanden. Sonst wird VIRENDB\KAVWMINI.DAT oder
+VIRENDB\KAVDOS.DAT verwendet. Gesucht wird im
+Arbeitsverzeichnis, neben der EXE und im uebergeordneten
+Verzeichnis. Die erweiterte Datenbank liegt direkt unter
+VIRENDB:
 
-  KAVWIN.exe KAVEXT
+  KAVWIN.exe VIRENDB
 
 SIGNATURDATENBANK
 -----------------
@@ -39,9 +47,10 @@ DAT-Dateien enthalten Eintraege im Format:
 
   NAME=HEXBYTES
 
-Es sind hoechstens 256 Signaturen vorgesehen. KAVDOS
-und KAVWIN lesen einfache DAT-Dateien; das Format ist
-nicht mit allen ClamAV-Signaturen kompatibel.
+KAVDOS verwendet hoechstens 4.096 Signaturen und
+262.144 Bytes. Die Windows-Mini-Datenbank kann bis zu
+1.228.800 Bytes enthalten. KAVDOS und KAVWIN lesen einfache DAT-Dateien;
+das Format ist nicht mit allen ClamAV-Signaturen kompatibel.
 
 Die Beispielsignatur ist nur ein Testwert. ClamAV-HDB-
 Dateien werden von KAVWIN zusaetzlich unterstuetzt,
@@ -49,8 +58,18 @@ NDB-Dateien und die KAV-DAT-Konvertierung jedoch nur
 teilweise. Sie bieten keine vollstaendige ClamAV-
 Abdeckung. Signaturdaten sind nicht Teil der MIT-Lizenz.
 
+DISKETTE (1,44 MB)
+------------------
+KAVWIN.EXE, KAVAUTO.EXE, KAVDOS.EXE, LICENSE, diese
+README.TXT sowie VIRENDB\KAVWMINI.DAT und
+VIRENDB\KAVDOS.DAT sind fuer die Diskette vorgesehen.
+KAVDOS.DAT enthaelt hoechstens 4.096 Signaturen und
+262.144 Bytes;
+KAVWMINI.DAT bleibt unter 1.228.800 Bytes. Keine
+KAVEXT- oder HDB-Daten mitkopieren.
+
 LIZENZ
 ------
 MIT-Lizenz. Copyright (c) 2026 Otacon86.
 Den vollstaendigen Lizenztext finden Sie in LICENSE
-im ZIP-Paket bzw. im Projektarchiv.
+im Projektordner oder auf der Diskette.

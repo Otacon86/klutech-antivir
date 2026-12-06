@@ -13,37 +13,46 @@ Verwende das Programm nicht als Ersatz für aktuelle Sicherheitssoftware.
 
 - **MS-DOS 6.00:** eigenständiger 16-Bit-Scanner im Large-Modell. Er durchsucht
   das angegebene Verzeichnis einschließlich Unterverzeichnissen, zeigt
-  geprüfte Dateien und Funde an und lässt sich mit **ESC** abbrechen. Unter DOS
-  gelten 8.3-Dateinamen und die Speichergrenzen des Programms. Signaturen
-  werden einzeln aus der Datenbank gestreamt; statische 4-KB-/16-KB-Puffer
-  vermeiden das Laden der gesamten Datenbank in den Arbeitsspeicher.
+  geprüfte und übersprungene Dateien sowie Funddetails an und lässt sich mit
+  **ESC** abbrechen. Am Scan-Ende erscheint eine Zusammenfassung und ein kurzer
+  PC-Speaker-Ton. Unter DOS gelten 8.3-Dateinamen und die Speichergrenzen des
+  Programms. Signaturen werden einzeln aus der Datenbank gestreamt; statische
+  4-KB-/16-KB-Puffer vermeiden das Laden der gesamten Datenbank in den
+  Arbeitsspeicher.
 - **Windows 95/98:** Win32-GUI mit Auswahl eines Laufwerks oder Verzeichnisses,
   Fortschrittsanzeige, Zähler für geprüfte Dateien und Funde sowie
-  Abbruchmöglichkeit. Ohne explizite Datenbank wählt KAVWIN `KAVEXT\`, falls
-  vorhanden, andernfalls `VIRENDB\`. Die Retro-Icons werden als klassische,
-  unkomprimierte ICO-Ressourcen eingebunden.
+  Abbruchmöglichkeit. Nach jedem Scan zeigt ein Ergebnisdialog geprüfte und
+  übersprungene Dateien sowie Fundpfade und Signaturnamen; Details sind auf
+  zwölf Funde begrenzt. Ein kurzer Systemklang wird am Scan-Ende angefordert.
+  Ohne explizite Datenbank bevorzugt KAVWIN `VIRENDB\KAVEXT.HDB` und
+  `VIRENDB\KAVEXT.NDB`, danach `VIRENDB\KAVWMINI.DAT` oder
+  `VIRENDB\KAVDOS.DAT`. Die Retro-Icons werden als klassische, unkomprimierte
+  ICO-Ressourcen eingebunden.
 - **KAVAUTO:** optionaler Tray-Wächter ohne sichtbares Hauptfenster. Er wartet
   ereignisbasiert auf Dateiänderungen in den konfigurierten Ordnern und scannt
   nur ausgewählte ausführbare Dateitypen bis 4 MB.
 - KAVDOS und der DAT-Fallback von KAVWIN/KAVAUTO laden einfache
   `.dat`-Signaturen aus `virendb\`. Das gemeinsame Format `NAME=HEXBYTES`
-  ist kompakt und auf höchstens 256 Signaturen begrenzt.
+  wird verwendet. KAVDOS begrenzt die Datenbank auf 4.096 Signaturen und
+  262.144 Bytes; die Windows-Mini-Datenbank darf bis zu 1.228.800 Bytes groß
+  sein.
 - KAVWIN kann einzelne ClamAV-`.hdb`- und `.ndb`-Dateien oder einen Ordner mit
   solchen Dateien als Programmargument verwenden. Es werden nur Teilmengen
   der ClamAV-Formate unterstützt.
 
 ## Disketten- und ZIP-Version
 
-Die **Diskettenversion (1,44 MB)** ist als kompakte DOS-Laufzeitausgabe
-gedacht: Sie enthält KAVDOS, `README.TXT` und nur die kleinen
-`virendb\*.dat`-Dateien. Quellcode, Build-Werkzeuge und große ClamAV-
-Datenbanken gehören nicht auf die Diskette. Einen eventuell vorhandenen
-älteren Ordner `virendb\HDB\` nicht in die Floppy-Ausgabe übernehmen.
+Die **Diskettenversion (1,44 MB)** kann KAVWIN, KAVAUTO, KAVDOS,
+`README.TXT`, `LICENSE` und die kompakten Datenbanken in `VIRENDB\` enthalten.
+KAVWIN verwendet `KAVWMINI.DAT`, KAVDOS benötigt `KAVDOS.DAT`. Quellcode,
+Build-Werkzeuge und große ClamAV-Datenbanken gehören nicht auf die Diskette.
+Einen eventuell vorhandenen älteren Ordner `virendb\HDB\` nicht in die
+Floppy-Ausgabe übernehmen.
 
 Die **ZIP-Version** enthält das vollständige Projekt mit KAVDOS-, KAVWIN- und
 KAVAUTO-Quellcode, Builddateien, Icons, Dokumentation und Werkzeugen zur
-Datenbankpflege. Die generierte erweiterte Datenbank `KAVEXT\` wird
-lokal aus ClamAV-Dateien erstellt und nicht ins Repository eingecheckt.
+Datenbankpflege. Die generierten Datenbanken unter `VIRENDB\` werden lokal
+aus ClamAV-Dateien erstellt und nicht ins Repository eingecheckt.
 
 Beide Varianten verwenden dieselbe kompakte KAV-DAT-Syntax. Die ZIP-Version
 enthält nicht automatisch eine vollständige oder aktuelle ClamAV-Datenbank.
@@ -77,9 +86,9 @@ Starte den Scan mit einem Verzeichnispfad:
 KAVDOS C:\DATEIEN
 ```
 
-Ohne zusätzliches Argument lädt KAVDOS alle `virendb\*.dat`-Dateien relativ
-zum aktuellen Arbeitsverzeichnis. Eine eigene DAT-Datei kann als zweites
-Argument angegeben werden:
+Ohne zusätzliches Argument lädt KAVDOS `VIRENDB\KAVDOS.DAT` relativ zum
+aktuellen Arbeitsverzeichnis. Eine eigene DAT-Datei kann als zweites Argument
+angegeben werden:
 
 ```bat
 KAVDOS C:\DATEIEN C:\SIGNATUR\BASIC.DAT
@@ -92,11 +101,15 @@ bricht den Scan ab.
 
 Starte `bin\KAVWIN.exe`, wähle ein Laufwerk oder Verzeichnis und klicke auf
 **Scan starten**. Fortschritt, geprüfte Dateien und Funde werden angezeigt;
-der Scan lässt sich abbrechen.
+der Scan lässt sich abbrechen. Nach Abschluss oder Abbruch zeigt ein Dialog
+die Scan-Zusammenfassung mit bis zu zwölf Fundpfaden und Signaturnamen.
 
-Ohne Datenbankargument lädt KAVWIN zuerst `KAVEXT\`, falls vorhanden, sonst
-die `.dat`-Dateien aus `virendb\`. Eine alternative DAT-, HDB- oder NDB-Datei
-kann beim Start übergeben werden. Für die erweiterte Datenbank siehe
+Ohne Datenbankargument lädt KAVWIN zuerst `VIRENDB\KAVEXT.HDB` /
+`VIRENDB\KAVEXT.NDB`, falls vorhanden; andernfalls nutzt es
+`VIRENDB\KAVWMINI.DAT` oder `VIRENDB\KAVDOS.DAT`. Gesucht wird zuerst relativ
+zum aktuellen Arbeitsverzeichnis, danach neben der EXE und im
+übergeordneten Verzeichnis. Eine alternative DAT-, HDB- oder NDB-Datei kann
+beim Start übergeben werden. Für die erweiterte Datenbank siehe
 [KAVEXT](#erweiterte-datenbank-für-kavwin).
 
 ### KAVAUTO (Windows 95/98)
@@ -131,10 +144,12 @@ KAVAUTO streng auf `.EXE`, `.COM`, `.SCR`, `.BAT`, `.PIF`, `.VBS` und `.DLL`
 und überspringt Dateien größer als 4 MB. Bei einem Treffer kannst du die Datei
 mit `.VIR` umbenennen, löschen oder unverändert lassen.
 
-KAVAUTO verwendet zuerst eine HDB-/NDB-Datenbank in `KAVEXT\`; andernfalls
-lädt es die DAT-Signaturen aus `VIRENDB\`. Die Verzeichnisse werden relativ zum
-aktuellen Projekt-/Arbeitsverzeichnis gesucht. Der Wächter scannt beim ersten
-Start keine vorhandenen Dateien, sondern reagiert auf Änderungen ab dem Start.
+KAVAUTO verwendet zuerst `VIRENDB\KAVEXT.HDB` / `VIRENDB\KAVEXT.NDB`;
+andernfalls lädt es `KAVWMINI.DAT` oder `KAVDOS.DAT` aus `VIRENDB\`. Die
+Datenbanksuche berücksichtigt
+das aktuelle Arbeitsverzeichnis, das EXE-Verzeichnis und dessen Elternordner.
+Der Wächter scannt beim ersten Start keine vorhandenen Dateien, sondern
+reagiert auf Änderungen ab dem Start.
 
 ## KAV-Datenbankformat
 
@@ -149,9 +164,11 @@ SAMPLE_TEXT=4B41565343414E
 ```
 
 Ohne Datumszeile wird das Datum der Datenbankdatei verwendet. KAVDOS erlaubt
-maximal 256 Signaturen, bis zu 64 Bytes je Signatur und begrenzte Zeilenlängen.
-Ungültige Einträge führen zu einem Fehler und werden nicht stillschweigend
-übersprungen.
+maximal 4.096 Signaturen in einer höchstens 262.144 Bytes großen Datenbank,
+bis zu 64 Bytes je Signatur und begrenzte Zeilenlängen. Es streamt die
+Datenbank mit einem kleinen festen Puffer und hält Signaturen nicht als Array
+im Speicher. Ungültige Einträge führen zu einem Fehler und werden nicht
+stillschweigend übersprungen.
 
 ## ClamAV-Signaturen und Datenbankpflege
 
@@ -186,19 +203,20 @@ Projektverzeichnis und starte `update_db.bat`. Benötigt werden Python 3.8 oder
 neuer sowie `sigtool` aus einer ClamAV-Installation. `sigtool` muss im `PATH`
 liegen oder sein Installationsordner über `CLAMAV_HOME` angegeben sein.
 
-Der Updater erzeugt sowohl die kompakte `virendb\KAVDB.DAT` als auch
-`KAVEXT\`. Die DAT-Datei enthält höchstens 256 unterstützte
-Signaturen; HDB-Dateien werden nicht in `virendb\` abgelegt.
+Der Updater erzeugt direkt in `VIRENDB\` die vier Dateien `KAVEXT.HDB`,
+`KAVEXT.NDB`, `KAVDOS.DAT` und `KAVWMINI.DAT`. `KAVDOS.DAT` bleibt auf 256
+Signaturen begrenzt; `KAVWMINI.DAT` enthält so viele unterstützte Signaturen,
+wie in das Limit von 1.228.800 Bytes (1,2 MB) passen.
 
 ### Erweiterte Datenbank für KAVWIN
 
-`update_db.bat` erstellt zusätzlich `KAVEXT\` mit zusammengeführten,
-ungefilterten `.hdb`- und `.ndb`-Dateien unter den 8.3-Namen `KAVHDB.HDB`
-und `KAVNDB.NDB`. Die Datensätze werden nicht auf das 256-Signatur-Limit der
-Disketten-DAT-Datei gekürzt. Starte KAVWIN aus dem Projektverzeichnis:
+`update_db.bat` erstellt zusätzlich `VIRENDB\KAVEXT.HDB` und
+`VIRENDB\KAVEXT.NDB` mit zusammengeführten, ungefilterten Datensätzen. Diese
+KAVDOS bleibt auf 4.096 Signaturen / 262.144 Bytes begrenzt; KAVWMINI wird
+separat bis 1.228.800 Bytes gefüllt. Starte KAVWIN aus dem Projektverzeichnis:
 
 ```bat
-bin\KAVWIN.exe KAVEXT
+bin\KAVWIN.exe VIRENDB
 ```
 
 Beim Start zeigt KAVWIN den Ladevorgang und die Anzahl unterstützter

@@ -26,7 +26,7 @@ DOS-Ausgabe.
 KAVDOS C:\DATEIEN
 ```
 
-Ohne Datenbankargument werden alle `virendb\*.dat`-Dateien aus dem
+Ohne Datenbankargument wird `VIRENDB\KAVDOS.DAT` aus dem
 Arbeitsverzeichnis geladen. Eine einzelne eigene `.dat`-Datei kann optional
 als zweites Argument angegeben werden:
 
@@ -40,7 +40,8 @@ Dateien und Funde an und kann mit **ESC** abgebrochen werden. Ein Fund wird
 pro passender Signatur und Datei gezaehlt.
 
 Die Datenbankdateien werden vor dem Scan vollstaendig validiert; dabei werden
-maximal 256 Signaturen gezaehlt, aber nicht als Array im Speicher gehalten.
+maximal 4.096 Signaturen aus einer hoechstens 256-KB-grossen Datenbank
+gezaehlt, aber nicht als Array im Speicher gehalten.
 Beim Scan wird jeweils nur eine Signatur aus der gewaehlten Datenbankdatei
 eingelesen und nach der Pruefung verworfen. Datenbankzeilen werden blockweise
 mit einem statischen 4-KB-Puffer gelesen; die Zieldatei wird mit einem statischen

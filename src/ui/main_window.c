@@ -8,6 +8,9 @@
 
 #define KAV_WINDOW_CLASS "KAVMainWindow"
 #define KAV_SCAN_BUTTON 1001
+#define KAV_REPORT_FINDING_LIMIT 12
+#define KAV_REPORT_DETAILS_SIZE 6144
+#define KAV_REPORT_TEXT_SIZE 8192
 
 static HWND g_window;
 static HWND g_status;
@@ -32,6 +35,10 @@ static char g_status_text[64];
 static char g_count_text[80];
 static char g_percent_text[16];
 static char g_database_status[128];
+static unsigned long g_reported_files;
+static unsigned long g_report_detail_count;
+static int g_report_details_truncated;
+static char g_report_details[KAV_REPORT_DETAILS_SIZE];
 
 static LRESULT CALLBACK kav_window_proc(HWND window, UINT message,
                                         WPARAM wparam, LPARAM lparam);
@@ -134,6 +141,89 @@ static void update_counts(void)
     SetWindowTextA(g_counts, g_count_text);
 }
 
+static int append_text(char *destination, unsigned int capacity,
+                       const char *text)
+{
+    size_t used;
+    size_t length;
+    size_t available;
+
+    used = strlen(destination);
+    length = strlen(text);
+    if (used >= capacity) {
+        return 0;
+    }
+    available = capacity - used;
+    if (length >= available) {
+        if (available > 1) {
+            memcpy(destination + used, text, available - 1);
+        }
+        destination[capacity - 1] = '\0';
+        return 0;
+    }
+    memcpy(destination + used, text, length + 1);
+    return 1;
+}
+
+static void record_finding(const char *file_name, const char *signature_name,
+                           void *context)
+{
+    char line[MAX_PATH + KAV_MATCH_NAME_SIZE + 20];
+
+    (void)context;
+    if (g_reported_files != 0xffffffffUL) {
+        ++g_reported_files;
+    }
+    if (g_report_detail_count >= KAV_REPORT_FINDING_LIMIT) {
+        g_report_details_truncated = 1;
+        return;
+    }
+    wsprintfA(line, "  %s [%s]\r\n", file_name,
+              signature_name[0] == '\0' ? "unbekannt" : signature_name);
+    if (!append_text(g_report_details, sizeof(g_report_details), line)) {
+        g_report_details_truncated = 1;
+        return;
+    }
+    ++g_report_detail_count;
+}
+
+static void show_scan_report(int result, unsigned long files_checked,
+                             unsigned long matches,
+                             unsigned long files_skipped)
+{
+    char report[KAV_REPORT_TEXT_SIZE];
+    char line[256];
+    const char *result_text;
+    UINT icon;
+
+    if (result == KAV_SCAN_CANCELLED) {
+        result_text = "abgebrochen";
+    } else if (result == KAV_SCAN_OK) {
+        result_text = "abgeschlossen";
+    } else {
+        result_text = "mit Fehlern beendet";
+    }
+    icon = matches != 0 ? MB_ICONWARNING :
+           (result == KAV_SCAN_ERROR ? MB_ICONERROR : MB_ICONINFORMATION);
+    report[0] = '\0';
+    wsprintfA(line, "Scan %s.\r\nGepruefte Dateien: %lu\r\n"
+                    "Uebersprungene Dateien: %lu\r\n"
+                    "Funde: %lu in %lu Datei(en)\r\n",
+              result_text, files_checked, files_skipped, matches,
+              g_reported_files);
+    append_text(report, sizeof(report), line);
+    if (g_report_detail_count != 0) {
+        append_text(report, sizeof(report), "\r\nFunddetails:\r\n");
+        append_text(report, sizeof(report), g_report_details);
+    }
+    if (g_report_details_truncated) {
+        append_text(report, sizeof(report),
+                    "  ... weitere Funde nicht aufgelistet.\r\n");
+    }
+    MessageBeep(MB_OK);
+    MessageBoxA(g_window, report, KAV_APP_NAME, MB_OK | icon);
+}
+
 static int select_directory(HWND owner, char path[MAX_PATH])
 {
     BROWSEINFOA browse;
@@ -163,6 +253,7 @@ static void start_scan(void)
     static char root_path[MAX_PATH];
     unsigned long files_checked;
     unsigned long matches;
+    unsigned long files_skipped;
     int result;
 
     if (!select_directory(g_window, root_path)) {
@@ -175,6 +266,11 @@ static void start_scan(void)
     g_status_known = 0;
     files_checked = 0;
     matches = 0;
+    files_skipped = 0;
+    g_reported_files = 0;
+    g_report_detail_count = 0;
+    g_report_details_truncated = 0;
+    g_report_details[0] = '\0';
     SetWindowTextA(g_status, "Scan wird vorbereitet...");
     SetWindowTextA(g_current_file, root_path);
     SetWindowTextA(g_scan_button, "Abbrechen");
@@ -183,12 +279,14 @@ static void start_scan(void)
     UpdateWindow(g_window);
 
     if (g_signature_mode) {
-        result = kav_scan_signature_directory(
+        result = kav_scan_signature_directory_ex(
             root_path, g_signatures, g_signature_count, &files_checked,
-            &matches, scan_progress, NULL);
+            &matches, &files_skipped, scan_progress, NULL, record_finding,
+            NULL);
     } else {
-        result = kav_scan_directory(root_path, g_database_name, &files_checked,
-                                    &matches, scan_progress, NULL);
+        result = kav_scan_directory_ex(
+            root_path, g_database_name, &files_checked, &matches,
+            &files_skipped, scan_progress, NULL, record_finding, NULL);
     }
     g_scan_active = 0;
     g_files_checked = add_count(g_files_checked, files_checked);
@@ -206,13 +304,11 @@ static void start_scan(void)
     } else if (result == KAV_SCAN_CANCELLED) {
         SetWindowTextA(g_status, "Abgebrochen");
     } else {
-        SetWindowTextA(g_status, "Scan fehlgeschlagen");
-        MessageBoxA(g_window,
-                    "Laufwerk, Verzeichnis oder Signaturdatenbank konnte "
-                    "nicht vollstaendig geprueft werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        SetWindowTextA(g_status, "Scan mit Fehlern beendet");
     }
     update_counts();
+    show_scan_report(result, files_checked, (unsigned long)matches,
+                     files_skipped);
 }
 
 static HWND create_control(const char *class_name, const char *text,

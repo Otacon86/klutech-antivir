@@ -14,8 +14,11 @@ typedef struct KavTreeScanContext {
     unsigned long signature_count;
     KavScanProgressCallback callback;
     void *callback_context;
+    KavScanFindingCallback finding_callback;
+    void *finding_context;
     unsigned long total_files;
     unsigned long files_checked;
+    unsigned long files_skipped;
     unsigned long findings;
     int had_errors;
 } KavTreeScanContext;
@@ -274,70 +277,87 @@ int kav_load_signature_file(const char *database_name,
     return KAV_SCAN_OK;
 }
 
+static int find_database_file(const char *directory, const char *name,
+                              char output[MAX_PATH])
+{
+    DWORD attributes;
+
+    if (!append_path(output, directory, name)) {
+        return 0;
+    }
+    attributes = GetFileAttributesA(output);
+    return attributes != INVALID_FILE_ATTRIBUTES &&
+           (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+}
+
+static int find_default_signature_file(char output[MAX_PATH])
+{
+    char candidates[3][MAX_PATH];
+    char executable[MAX_PATH];
+    char application_directory[MAX_PATH];
+    char *separator;
+    DWORD length;
+    unsigned int candidate_count;
+    unsigned int index;
+
+    candidate_count = 1;
+    lstrcpynA(candidates[0], "VIRENDB", MAX_PATH);
+    length = GetModuleFileNameA(NULL, executable, MAX_PATH);
+    if (length != 0 && length < MAX_PATH) {
+        executable[length] = '\0';
+        separator = strrchr(executable, '\\');
+        if (separator != NULL) {
+            if (separator == executable + 2 && executable[1] == ':') {
+                separator[1] = '\0';
+            } else {
+                *separator = '\0';
+            }
+            lstrcpynA(application_directory, executable, MAX_PATH);
+            if (append_path(candidates[candidate_count],
+                            application_directory, "VIRENDB")) {
+                ++candidate_count;
+            }
+            separator = strrchr(application_directory, '\\');
+            if (separator != NULL) {
+                if (separator == application_directory + 2 &&
+                    application_directory[1] == ':') {
+                    separator[1] = '\0';
+                } else {
+                    *separator = '\0';
+                }
+                if (candidate_count < 3 &&
+                    append_path(candidates[candidate_count],
+                                application_directory, "VIRENDB")) {
+                    ++candidate_count;
+                }
+            }
+        }
+    }
+    for (index = 0; index < candidate_count; ++index) {
+        if (find_database_file(candidates[index], "KAVWMINI.DAT", output) ||
+            find_database_file(candidates[index], "KAVDOS.DAT", output)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int kav_load_default_signatures(KavSignature **signatures,
                                 unsigned long *signature_count,
                                 char database_date[11])
 {
-    WIN32_FIND_DATAA find_data;
-    HANDLE search;
-    char path[MAX_PATH];
-    char fallback_date[11];
-    unsigned long capacity;
-    DWORD find_error;
-    int found_file;
+    char database_name[MAX_PATH];
 
     if (signatures == NULL || signature_count == NULL ||
         database_date == NULL) {
         return KAV_SCAN_ERROR;
     }
-    *signatures = NULL;
-    *signature_count = 0;
-    memset(database_date, 0, 11);
-    memset(fallback_date, 0, sizeof(fallback_date));
-    capacity = 0;
-    found_file = 0;
-    search = FindFirstFileA("virendb\\*.dat", &find_data);
-    if (search == INVALID_HANDLE_VALUE) {
-        fprintf(stderr, "virendb\\*.dat: no signature files found "
-                        "(Windows error %lu)\n",
-                (unsigned long)GetLastError());
+    if (!find_default_signature_file(database_name)) {
+        fprintf(stderr, "VIRENDB: KAVWMINI.DAT or KAVDOS.DAT not found\n");
         return KAV_SCAN_ERROR;
     }
-    do {
-        if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-            if (!append_path(path, "virendb", find_data.cFileName) ||
-                !load_signature_file(path, signatures, signature_count,
-                                     &capacity, database_date,
-                                     fallback_date)) {
-                FindClose(search);
-                free(*signatures);
-                *signatures = NULL;
-                *signature_count = 0;
-                return KAV_SCAN_ERROR;
-            }
-            found_file = 1;
-        }
-    } while (FindNextFileA(search, &find_data));
-    find_error = GetLastError();
-    FindClose(search);
-    if (find_error != ERROR_NO_MORE_FILES || !found_file ||
-        *signature_count == 0) {
-        if (find_error != ERROR_NO_MORE_FILES) {
-            fprintf(stderr, "virendb: directory enumeration failed "
-                            "(Windows error %lu)\n",
-                    (unsigned long)find_error);
-        } else {
-            fprintf(stderr, "virendb: no usable signatures found\n");
-        }
-        free(*signatures);
-        *signatures = NULL;
-        *signature_count = 0;
-        return KAV_SCAN_ERROR;
-    }
-    if (database_date[0] == '\0') {
-        memcpy(database_date, fallback_date, 11);
-    }
-    return KAV_SCAN_OK;
+    return kav_load_signature_file(database_name, signatures,
+                                   signature_count, database_date);
 }
 
 void kav_free_signatures(KavSignature *signatures)
@@ -520,6 +540,12 @@ static int scan_directory_tree(KavTreeScanContext *context,
             (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
             if (!append_path(child_path, directory, find_data.cFileName)) {
                 context->had_errors = 1;
+                if (!counting &&
+                    (find_data.dwFileAttributes &
+                     FILE_ATTRIBUTE_DIRECTORY) == 0 &&
+                    context->files_skipped != 0xffffffffUL) {
+                    ++context->files_skipped;
+                }
             } else if ((find_data.dwFileAttributes &
                         FILE_ATTRIBUTE_DIRECTORY) != 0) {
                 result = scan_directory_tree(context, child_path, counting);
@@ -535,27 +561,25 @@ static int scan_directory_tree(KavTreeScanContext *context,
             } else {
                 int file_matches;
                 int file_result;
+                char signature_name[KAV_MATCH_NAME_SIZE];
 
                 file_matches = 0;
+                signature_name[0] = '\0';
                 if (context->signatures != NULL) {
                     file_result = scan_file_signatures(
                         child_path, context->signatures,
-                        context->signature_count, &file_matches, NULL, 0,
+                        context->signature_count, &file_matches,
+                        signature_name, sizeof(signature_name),
                         tree_file_progress, context);
                 } else {
-                    file_result = kav_scan_file(child_path,
-                                                context->database_name,
-                                                &file_matches,
-                                                tree_file_progress, context);
+                    file_result = kav_scan_file_with_name(
+                        child_path, context->database_name, &file_matches,
+                        signature_name, sizeof(signature_name),
+                        tree_file_progress, context);
                 }
                 if (file_result == KAV_SCAN_CANCELLED) {
                     result = KAV_SCAN_CANCELLED;
                     break;
-                }
-                if (context->files_checked != 0xffffffffUL) {
-                    ++context->files_checked;
-                } else {
-                    context->had_errors = 1;
                 }
                 if (context->findings <=
                     0xffffffffUL - (unsigned long)file_matches) {
@@ -564,7 +588,19 @@ static int scan_directory_tree(KavTreeScanContext *context,
                     context->findings = 0xffffffffUL;
                     context->had_errors = 1;
                 }
+                if (file_matches > 0 &&
+                    context->finding_callback != NULL) {
+                    context->finding_callback(child_path, signature_name,
+                                              context->finding_context);
+                }
                 if (file_result != KAV_SCAN_OK) {
+                    context->had_errors = 1;
+                    if (context->files_skipped != 0xffffffffUL) {
+                        ++context->files_skipped;
+                    }
+                } else if (context->files_checked != 0xffffffffUL) {
+                    ++context->files_checked;
+                } else {
                     context->had_errors = 1;
                 }
             }
@@ -807,8 +843,11 @@ static int scan_directory_common(const char *root_path,
                                  unsigned long signature_count,
                                  unsigned long *files_checked,
                                  unsigned long *match_count,
+                                 unsigned long *files_skipped,
                                  KavScanProgressCallback callback,
-                                 void *callback_context)
+                                 void *callback_context,
+                                 KavScanFindingCallback finding_callback,
+                                 void *finding_context)
 {
     KavTreeScanContext context;
     DWORD attributes;
@@ -820,6 +859,9 @@ static int scan_directory_common(const char *root_path,
     }
     *files_checked = 0;
     *match_count = 0;
+    if (files_skipped != NULL) {
+        *files_skipped = 0;
+    }
     if (signatures == NULL) {
         if (database_name == NULL) {
             return KAV_SCAN_ERROR;
@@ -847,8 +889,11 @@ static int scan_directory_common(const char *root_path,
     context.signature_count = signature_count;
     context.callback = callback;
     context.callback_context = callback_context;
+    context.finding_callback = finding_callback;
+    context.finding_context = finding_context;
     context.total_files = 0;
     context.files_checked = 0;
+    context.files_skipped = 0;
     context.findings = 0;
     context.had_errors = 0;
 
@@ -858,6 +903,9 @@ static int scan_directory_common(const char *root_path,
     }
     *files_checked = context.files_checked;
     *match_count = context.findings;
+    if (files_skipped != NULL) {
+        *files_skipped = context.files_skipped;
+    }
     if (result != KAV_SCAN_OK) {
         return result;
     }
@@ -870,8 +918,23 @@ int kav_scan_directory(const char *root_path, const char *database_name,
                        KavScanProgressCallback callback, void *callback_context)
 {
     return scan_directory_common(root_path, database_name, NULL, 0,
-                                 files_checked, match_count, callback,
-                                 callback_context);
+                                 files_checked, match_count, NULL, callback,
+                                 callback_context, NULL, NULL);
+}
+
+int kav_scan_directory_ex(const char *root_path, const char *database_name,
+                          unsigned long *files_checked,
+                          unsigned long *match_count,
+                          unsigned long *files_skipped,
+                          KavScanProgressCallback callback,
+                          void *callback_context,
+                          KavScanFindingCallback finding_callback,
+                          void *finding_context)
+{
+    return scan_directory_common(root_path, database_name, NULL, 0,
+                                 files_checked, match_count, files_skipped,
+                                 callback, callback_context, finding_callback,
+                                 finding_context);
 }
 
 int kav_scan_signature_directory(const char *root_path,
@@ -884,5 +947,18 @@ int kav_scan_signature_directory(const char *root_path,
 {
     return scan_directory_common(root_path, NULL, signatures,
                                  signature_count, files_checked, match_count,
-                                 callback, callback_context);
+                                 NULL, callback, callback_context, NULL, NULL);
+}
+
+int kav_scan_signature_directory_ex(
+    const char *root_path, const KavSignature *signatures,
+    unsigned long signature_count, unsigned long *files_checked,
+    unsigned long *match_count, unsigned long *files_skipped,
+    KavScanProgressCallback callback, void *callback_context,
+    KavScanFindingCallback finding_callback, void *finding_context)
+{
+    return scan_directory_common(root_path, NULL, signatures,
+                                 signature_count, files_checked, match_count,
+                                 files_skipped, callback, callback_context,
+                                 finding_callback, finding_context);
 }

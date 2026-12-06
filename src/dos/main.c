@@ -25,6 +25,8 @@ static unsigned char scan_buffer[KAV_DOS_SCAN_BUFFER_SIZE];
 static unsigned long signature_count;
 static char signature_date[11];
 static char file_date[11];
+static char default_database_path[KAV_DOS_PATH_SIZE];
+static KavDosScanState scan_state;
 
 typedef struct KavDosLineReader {
     FILE *file;
@@ -35,8 +37,10 @@ typedef struct KavDosLineReader {
 
 static int scan_database_file_for_file(const char *file_name,
                                        const char *database_name,
+                                       KavDosScanState *state,
                                        unsigned long *file_findings);
 static int scan_default_database_for_file(const char *file_name,
+                                          KavDosScanState *state,
                                           unsigned long *file_findings);
 
 static int cancel_requested(void)
@@ -70,6 +74,53 @@ static int append_path(char *result, unsigned int result_size,
     }
     memcpy(result + directory_length, name, name_length + 1);
     return 1;
+}
+
+static void copy_report_text(char *destination, unsigned int capacity,
+                             const char *source)
+{
+    unsigned int length;
+
+    length = 0;
+    while (length + 1U < capacity && source[length] != '\0') {
+        destination[length] = source[length];
+        ++length;
+    }
+    destination[length] = '\0';
+}
+
+static void record_dos_finding(KavDosScanState *state, const char *file_name,
+                               const char *signature_name)
+{
+    KavDosFinding *finding;
+
+    if (state->report_finding_count >= KAV_DOS_REPORT_FINDINGS) {
+        state->report_truncated = 1;
+        return;
+    }
+    finding = &state->report_findings[state->report_finding_count++];
+    copy_report_text(finding->file_name, sizeof(finding->file_name),
+                     file_name);
+    copy_report_text(finding->signature_name,
+                     sizeof(finding->signature_name), signature_name);
+}
+
+static void increment_skipped(KavDosScanState *state)
+{
+    if (state->files_skipped != 0xffffffffUL) {
+        ++state->files_skipped;
+    }
+}
+
+static void add_file_findings(KavDosScanState *state,
+                              unsigned long file_findings)
+{
+    if (state->findings <= 0xffffffffUL - file_findings) {
+        state->findings += file_findings;
+    } else {
+        state->findings = 0xffffffffUL;
+        state->failed = 1;
+    }
 }
 
 static int next_database_character(KavDosLineReader *reader)
@@ -195,9 +246,9 @@ static int scan_file(const char *file_name, KavDosScanState *state,
     *file_findings = 0;
     if (state->database_name != NULL) {
         return scan_database_file_for_file(file_name, state->database_name,
-                                           file_findings);
+                                           state, file_findings);
     }
-    return scan_default_database_for_file(file_name, file_findings);
+    return scan_default_database_for_file(file_name, state, file_findings);
 }
 
 static int parse_date_comment(const char *line, char date[11])
@@ -341,52 +392,41 @@ static int load_database_file(const char *database_name)
         fclose(database);
         return -1;
     }
-    fclose(database);
+    if (fclose(database) != 0) {
+        printf("%s: Fehler beim Schliessen der Signaturdatei "
+               "(errno %d).\n", database_name, errno);
+        return -1;
+    }
     return 0;
 }
 
 static int load_default_database(void)
 {
     struct find_t entry;
-    char path[KAV_DOS_PATH_SIZE];
+    char relative_path[] = "VIRENDB\\KAVDOS.DAT";
     unsigned int attributes;
     int find_result;
-    int loaded;
-    int load_result;
 
     attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH;
-    find_result = _dos_findfirst("virendb\\*.dat", attributes, &entry);
-    if (find_result != 0) {
-        printf("Keine Signaturdateien in virendb\\*.dat gefunden "
+    default_database_path[0] = '\0';
+    find_result = _dos_findfirst(relative_path, attributes, &entry);
+    if (find_result != 0 || (entry.attrib & _A_SUBDIR) != 0) {
+        printf("Signaturdatei VIRENDB\\KAVDOS.DAT nicht gefunden "
                "(DOS-Fehler %d).\n", find_result);
         return -1;
     }
-    loaded = 0;
-    do {
-        if ((entry.attrib & _A_SUBDIR) == 0 &&
-            append_path(path, sizeof(path), "virendb", entry.name)) {
-            load_result = load_database_file(path);
-            if (load_result != 0) {
-                return load_result;
-            }
-            ++loaded;
-        }
-        find_result = _dos_findnext(&entry);
-    } while (find_result == 0);
-    if (find_result != 18) {
-        printf("Fehler beim Lesen von virendb (DOS-Fehler %d).\n",
-               find_result);
+    if (_fullpath(default_database_path, relative_path,
+                  sizeof(default_database_path)) == NULL) {
+        printf("VIRENDB\\KAVDOS.DAT: Pfad ist zu lang.\n");
         return -1;
     }
-    if (loaded == 0) {
-        printf("Keine lesbaren .dat-Dateien in virendb gefunden.\n");
-        return -1;
-    }
-    return 0;
+    printf("Verwende Signaturdatenbank: %s\n", default_database_path);
+    return load_database_file(default_database_path);
 }
 
 static int scan_database_file_for_file(const char *file_name,
                                        const char *database_name,
+                                       KavDosScanState *state,
                                        unsigned long *file_findings)
 {
     FILE *database;
@@ -441,6 +481,7 @@ static int scan_database_file_for_file(const char *file_name,
         if (found > 0) {
             ++(*file_findings);
             printf("FUND: %s  [%s]\n", signature.name, file_name);
+            record_dos_finding(state, file_name, signature.name);
         }
     }
     if (line_result == KAV_DOS_SCAN_CANCELLED) {
@@ -465,49 +506,15 @@ static int scan_database_file_for_file(const char *file_name,
 }
 
 static int scan_default_database_for_file(const char *file_name,
+                                          KavDosScanState *state,
                                           unsigned long *file_findings)
 {
-    struct find_t entry;
-    char path[KAV_DOS_PATH_SIZE];
-    unsigned int attributes;
-    int find_result;
-    int scan_result;
-    int loaded;
-
-    attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH;
-    find_result = _dos_findfirst("virendb\\*.dat", attributes, &entry);
-    if (find_result != 0) {
-        printf("Keine Signaturdateien in virendb\\*.dat lesbar "
-               "(DOS-Fehler %d).\n", find_result);
+    if (default_database_path[0] == '\0') {
+        printf("Signaturdatenbank-Pfad ist ungueltig.\n");
         return -1;
     }
-    loaded = 0;
-    do {
-        if ((entry.attrib & _A_SUBDIR) == 0) {
-            if (!append_path(path, sizeof(path), "virendb", entry.name)) {
-                printf("Pfad zur Signaturdatei ist zu lang: %s\n",
-                       entry.name);
-                return -1;
-            }
-            scan_result = scan_database_file_for_file(file_name, path,
-                                                       file_findings);
-            if (scan_result != 0) {
-                return scan_result;
-            }
-            ++loaded;
-        }
-        find_result = _dos_findnext(&entry);
-    } while (find_result == 0);
-    if (find_result != 18) {
-        printf("Fehler beim Lesen von virendb (DOS-Fehler %d).\n",
-               find_result);
-        return -1;
-    }
-    if (loaded == 0) {
-        printf("Keine lesbaren .dat-Dateien in virendb gefunden.\n");
-        return -1;
-    }
-    return 0;
+    return scan_database_file_for_file(file_name, default_database_path,
+                                       state, file_findings);
 }
 
 static int scan_directory(const char *root_path, KavDosScanState *state)
@@ -597,6 +604,9 @@ static int scan_directory(const char *root_path, KavDosScanState *state)
             printf("Pfad zu lang, uebersprungen: %s\\%s\n",
                    frame->path, entry_name);
             state->failed = 1;
+            if ((entry_attributes & _A_SUBDIR) == 0) {
+                increment_skipped(state);
+            }
             continue;
         }
 
@@ -613,9 +623,13 @@ static int scan_directory(const char *root_path, KavDosScanState *state)
             continue;
         }
 
-        if (state->database_name != NULL &&
-            _stricmp(child_path, state->database_name) == 0) {
+        if ((state->database_name != NULL &&
+             _stricmp(child_path, state->database_name) == 0) ||
+            (state->database_name == NULL &&
+             default_database_path[0] != '\0' &&
+             _stricmp(child_path, default_database_path) == 0)) {
             printf("Uebersprungen (Signaturdatei): %s\n", child_path);
+            increment_skipped(state);
             continue;
         }
         printf("Pruefe: %s\n", child_path);
@@ -624,15 +638,53 @@ static int scan_directory(const char *root_path, KavDosScanState *state)
             state->cancelled = 1;
             return 0;
         }
+        add_file_findings(state, file_findings);
         if (result < 0) {
             state->failed = 1;
+            increment_skipped(state);
             continue;
         }
-        state->files_checked++;
-        state->findings += file_findings;
+        if (state->files_checked != 0xffffffffUL) {
+            state->files_checked++;
+        } else {
+            state->failed = 1;
+        }
         printf("Dateien: %lu  Funde: %lu\n",
                state->files_checked, state->findings);
     }
+}
+
+static void print_scan_report(const KavDosScanState *state)
+{
+    unsigned int index;
+
+    printf("\nScan %s.\nGepruefte Dateien: %lu\n"
+           "Uebersprungene Dateien: %lu\nFunde: %lu\n",
+           state->cancelled ? "abgebrochen" :
+           (state->failed ? "mit Fehlern beendet" : "abgeschlossen"),
+           state->files_checked, state->files_skipped, state->findings);
+    if (state->report_finding_count != 0) {
+        printf("Funddetails:\n");
+        for (index = 0; index < state->report_finding_count; ++index) {
+            printf("  %s [%s]\n",
+                   state->report_findings[index].file_name,
+                   state->report_findings[index].signature_name);
+        }
+    }
+    if (state->report_truncated) {
+        printf("  ... weitere Funde nicht aufgelistet.\n");
+    }
+    if (state->failed) {
+        printf("Einige Dateien oder Verzeichnisse konnten nicht geprueft "
+               "werden.\n");
+    }
+}
+
+static void play_scan_complete_sound(void)
+{
+    sound(880);
+    delay(100);
+    nosound();
 }
 
 int main(int argc, char **argv)
@@ -641,7 +693,7 @@ int main(int argc, char **argv)
     char database_path[KAV_DOS_PATH_SIZE];
     unsigned int root_attributes;
     int load_result;
-    KavDosScanState state;
+    KavDosScanState *state;
 
     printf("KLUTECH ANTIVIR KAV " KAV_VERSION "\n");
     printf("ESC bricht den Scan ab.\n");
@@ -686,20 +738,16 @@ int main(int argc, char **argv)
            signature_date[0] == '\0' ? "unbekannt" : signature_date,
            signature_count);
 
-    state.database_name = argc == 3 ? database_path : NULL;
-    state.files_checked = 0;
-    state.findings = 0;
-    state.cancelled = 0;
-    state.failed = 0;
+    state = &scan_state;
+    memset(state, 0, sizeof(*state));
+    state->database_name = argc == 3 ? database_path : NULL;
 
-    scan_directory(root_path, &state);
-    printf("\nScan %s. Gepruefte Dateien: %lu  Funde: %lu\n",
-           state.cancelled ? "abgebrochen" :
-           (state.failed ? "mit Fehlern beendet" : "abgeschlossen"),
-           state.files_checked, state.findings);
+    scan_directory(root_path, state);
+    play_scan_complete_sound();
+    print_scan_report(state);
 
-    if (state.cancelled) {
+    if (state->cancelled) {
         return 2;
     }
-    return state.failed ? 1 : 0;
+    return state->failed ? 1 : 0;
 }

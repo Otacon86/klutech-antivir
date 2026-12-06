@@ -140,10 +140,8 @@ static int has_database_directory(const char *parent)
 {
     char candidate[MAX_PATH];
 
-    return (append_path(candidate, parent, "KAVEXT") &&
-            data_directory_exists(candidate)) ||
-           (append_path(candidate, parent, "VIRENDB") &&
-            data_directory_exists(candidate));
+    return append_path(candidate, parent, "VIRENDB") &&
+           data_directory_exists(candidate);
 }
 
 static int select_database_working_directory(void)
@@ -152,8 +150,7 @@ static int select_database_working_directory(void)
     char application_parent[MAX_PATH];
     char *separator;
 
-    if (data_directory_exists("KAVEXT") ||
-        data_directory_exists("VIRENDB")) {
+    if (data_directory_exists("VIRENDB")) {
         return 1;
     }
     if (!application_directory(application_dir)) {
@@ -360,31 +357,27 @@ static int contains_database_file(const char *directory, const char *pattern)
 
 static int load_database(void)
 {
-    DWORD attributes;
     int has_hdb;
     int has_ndb;
     char database_date[11];
 
-    attributes = GetFileAttributesA("KAVEXT");
-    if (attributes != INVALID_FILE_ATTRIBUTES &&
-        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        lstrcpyA(g_database_name, "KAVEXT");
-        g_extended_database = 1;
+    has_hdb = contains_database_file("VIRENDB", "KAVEXT.HDB");
+    has_ndb = contains_database_file("VIRENDB", "KAVEXT.NDB");
+    if (has_hdb < 0 || has_ndb < 0) {
+        report_debug_message("KAVEXT-Dateien in VIRENDB konnten nicht "
+                             "geprueft werden.");
+        return 0;
     }
-    if (g_extended_database) {
-        has_hdb = contains_database_file(g_database_name, "*.hdb");
-        has_ndb = contains_database_file(g_database_name, "*.ndb");
-        if (has_hdb < 0 || has_ndb < 0 || (!has_hdb && !has_ndb)) {
-            report_debug_message("KAVEXT enthaelt keine lesbare HDB- oder "
-                                 "NDB-Datenbank.");
-            return 0;
-        }
+    if (has_hdb || has_ndb) {
+        lstrcpyA(g_database_name, "VIRENDB");
+        g_extended_database = 1;
         return 1;
     }
     if (kav_load_default_signatures(&g_signatures, &g_signature_count,
                                     database_date) != KAV_SCAN_OK) {
-        report_debug_message("Signaturen konnten weder aus KAVEXT noch aus "
-                             "VIRENDB geladen werden.");
+        report_debug_message("Signaturen aus VIRENDB\\KAVWMINI.DAT oder "
+                             "VIRENDB\\KAVDOS.DAT konnten nicht geladen "
+                             "werden.");
         return 0;
     }
     return 1;
