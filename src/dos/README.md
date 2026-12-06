@@ -1,7 +1,8 @@
 # KAVDOS
 
 Eigenstaendiger Open-Watcom-C-Scanner fuer MS-DOS 6.00 im Large-Modell. Der
-DOS-Code liegt getrennt von der Windows-9x-Anwendung und verwendet weder
+DOS-Code liegt unter `SRC\DOS\`, gemeinsame Module unter `SRC\COMMON\`, und
+verwendet weder
 Win32-Header noch deren Build-Ziel.
 
 ## Bauen
@@ -13,7 +14,7 @@ wmake dos
 ```
 
 Der Build verwendet `wcl -bt=dos -ml -3` (16-Bit-DOS, Large Memory Model,
-i386-Code) und legt `bin\KAVDOS.EXE` an. DOS 6.00 unterstuetzt nur
+i386-Code) und legt `BIN\DOS\KAVDOS.EXE` an. DOS 6.00 unterstuetzt nur
 8.3-Dateinamen; vor dem Einsatz auf DOS muss die Datei daher auf einem System
 mit Unterstuetzung fuer lange Dateinamen in einen 8.3-Namen wie
 `KAVSCAN.EXE` umbenannt werden. `wmake` ohne Ziel baut KAVWIN, KAVAUTO und
@@ -27,7 +28,7 @@ KAVDOS C:\DATEIEN
 ```
 
 Ohne Datenbankargument wird `VIRENDB\KAVDOS.DAT` aus dem
-Arbeitsverzeichnis geladen. Eine einzelne eigene `.dat`-Datei kann optional
+Arbeitsverzeichnis oder relativ zu `BIN\DOS\` geladen. Eine einzelne eigene `.dat`-Datei kann optional
 als zweites Argument angegeben werden:
 
 ```bat

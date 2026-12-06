@@ -1,65 +1,139 @@
 CC = wcl386
+DOS_CC = wcl
 WRC = wrc
 PYTHON = python
-CFLAGS = -q -bt=nt -bw -mf -4 -os -s -I=include
+
+CFLAGS = -q -bt=nt -bw -mf -4 -os -s -I=..\..\SRC\COMMON
+DOS_CFLAGS = -q -bt=dos -ml -3 -os -s -I=..\..\SRC\COMMON
 LFLAGS = -l=nt_win
 WIN_LIB_PATH = -"LIBPath $(%WATCOM)\lib386\nt;$(%WATCOM)\lib386\win"
-LIBS = comctl32.lib shell32.lib ole32.lib
-OUT = bin\KAVWIN.exe
-SOURCES = src\main.c src\engine.c src\clamav_db.c src\md5.c src\common\kavsig.c src\ui\main_window.c
-WIN_RES = bin\KAVWIN.RES
-AUTO_OUT = bin\KAVAUTO.EXE
-AUTO_SOURCES = src\guard\main.c src\engine.c src\clamav_db.c src\md5.c src\common\kavsig.c
-AUTO_RES = bin\KAVAUTO.RES
-DOS_CC = wcl
-DOS_CFLAGS = -q -bt=dos -ml -3 -os -s -I=include
 DOS_LIB_PATH = -"LIBPath $(%WATCOM)\lib286\dos"
-DOS_OUT = bin\KAVDOS.EXE
-DOS_SOURCES = src\dos\main.c src\common\kavsig.c
-DOS_HEADERS = include\kavdos.h include\kavsig.h
-WIN_ICON = RES\KAVWIN.ICO
-AUTO_ICON = RES\KAVAUTO.ICO
+WIN_LIBS = comctl32.lib shell32.lib ole32.lib
 
-all: $(OUT) $(AUTO_OUT) $(DOS_OUT)
+COMMON_BUILD_SOURCES = ..\..\SRC\COMMON\ENGINE.C ..\..\SRC\COMMON\CLAMDB.C ..\..\SRC\COMMON\MD5.C ..\..\SRC\COMMON\KAVSIG.C
+COMMON_DEPENDENCIES = SRC\COMMON\ENGINE.C SRC\COMMON\CLAMDB.C SRC\COMMON\MD5.C SRC\COMMON\KAVSIG.C SRC\COMMON\KAV.H SRC\COMMON\KAVDOS.H SRC\COMMON\KAVSIG.H SRC\COMMON\KAVRES.H
 
-$(WIN_ICON): tools\make_icons.py
+DOS_OUT = BIN\DOS\KAVDOS.EXE
+DOS_BUILD_SOURCES = ..\..\SRC\DOS\KAVDOS.C ..\..\SRC\COMMON\KAVSIG.C
+DOS_DEPENDENCIES = SRC\DOS\KAVDOS.C SRC\COMMON\KAVDOS.H SRC\COMMON\KAVSIG.H SRC\COMMON\KAVSIG.C
+
+WIN9X_OUT = BIN\WIN9X\KAVWIN.EXE
+WIN9X_AUTO_OUT = BIN\WIN9X\KAVAUTO.EXE
+WIN9X_RES = OBJ\WIN9X\KAVWIN.RES
+WIN9X_AUTO_RES = OBJ\WIN9X\KAVAUTO.RES
+WIN9X_BUILD_SOURCES = ..\..\SRC\WIN9X\KAVWIN.C $(COMMON_BUILD_SOURCES) ..\..\SRC\WIN9X\MAINWIN.C
+WIN9X_AUTO_BUILD_SOURCES = ..\..\SRC\WIN9X\KAVAUTO.C $(COMMON_BUILD_SOURCES)
+WIN9X_DEPENDENCIES = SRC\WIN9X\KAVWIN.C SRC\WIN9X\MAINWIN.C $(COMMON_DEPENDENCIES)
+WIN9X_AUTO_DEPENDENCIES = SRC\WIN9X\KAVAUTO.C $(COMMON_DEPENDENCIES)
+
+W2K_OUT = BIN\W2K\KAVY2K.EXE
+W2K_AUTO_OUT = BIN\W2K\KAVY2KAUTO.EXE
+W2K_RES = OBJ\W2K\KAVY2K.RES
+W2K_AUTO_RES = OBJ\W2K\KAVY2KAUTO.RES
+W2K_BUILD_SOURCES = ..\..\SRC\W2K\KAVY2K.C $(COMMON_BUILD_SOURCES) ..\..\SRC\WIN9X\MAINWIN.C
+W2K_AUTO_BUILD_SOURCES = ..\..\SRC\W2K\KAVY2KA.C $(COMMON_BUILD_SOURCES)
+W2K_DEPENDENCIES = SRC\W2K\KAVY2K.C SRC\WIN9X\KAVWIN.C SRC\WIN9X\MAINWIN.C $(COMMON_DEPENDENCIES)
+W2K_AUTO_DEPENDENCIES = SRC\W2K\KAVY2KA.C SRC\WIN9X\KAVAUTO.C $(COMMON_DEPENDENCIES)
+
+all: $(DOS_OUT) $(WIN9X_OUT) $(WIN9X_AUTO_OUT) $(W2K_OUT) $(W2K_AUTO_OUT)
+
+RES\KAVWIN.ICO: tools\make_icons.py
 	$(PYTHON) tools\make_icons.py
 
-$(AUTO_ICON): tools\make_icons.py
+RES\KAVAUTO.ICO: tools\make_icons.py
 	$(PYTHON) tools\make_icons.py
 
-$(WIN_RES): KAVWIN.RC $(WIN_ICON) include\kavres.h
-	@if not exist bin mkdir bin
-	$(WRC) -q -r -bt=nt -fo=$(WIN_RES) KAVWIN.RC
+$(WIN9X_RES): KAVWIN.RC RES\KAVWIN.ICO SRC\COMMON\KAVRES.H
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\WIN9X mkdir OBJ\WIN9X
+	$(WRC) -q -r -bt=nt -fo=$(WIN9X_RES) KAVWIN.RC
 
-$(AUTO_RES): KAVAUTO.RC $(AUTO_ICON) include\kavres.h
-	@if not exist bin mkdir bin
-	$(WRC) -q -r -bt=nt -fo=$(AUTO_RES) KAVAUTO.RC
+$(WIN9X_AUTO_RES): KAVAUTO.RC RES\KAVAUTO.ICO SRC\COMMON\KAVRES.H
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\WIN9X mkdir OBJ\WIN9X
+	$(WRC) -q -r -bt=nt -fo=$(WIN9X_AUTO_RES) KAVAUTO.RC
 
-$(OUT): $(SOURCES) include\kav.h include\kavsig.h include\kavres.h $(WIN_RES)
-	@if not exist bin mkdir bin
-	$(CC) $(CFLAGS) $(SOURCES) -fe=$(OUT) $(LFLAGS) $(WIN_LIB_PATH) $(LIBS)
-	$(WRC) -q $(WIN_RES)
+$(WIN9X_OUT): $(WIN9X_DEPENDENCIES) $(WIN9X_RES)
+	@if not exist BIN mkdir BIN
+	@if not exist BIN\WIN9X mkdir BIN\WIN9X
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\WIN9X mkdir OBJ\WIN9X
+	cd /d OBJ\WIN9X && $(CC) $(CFLAGS) $(WIN9X_BUILD_SOURCES) -fe=KAVWIN.EXE $(LFLAGS) $(WIN_LIB_PATH) -"option resource=KAVWIN.RES" $(WIN_LIBS)
+	copy /Y OBJ\WIN9X\KAVWIN.EXE $(WIN9X_OUT)
 
-$(AUTO_OUT): $(AUTO_SOURCES) include\kav.h include\kavsig.h include\kavres.h $(AUTO_RES)
-	@if not exist bin mkdir bin
-	$(CC) $(CFLAGS) $(AUTO_SOURCES) -fe=$(AUTO_OUT) $(LFLAGS) $(WIN_LIB_PATH) shell32.lib
-	$(WRC) -q $(AUTO_RES)
+$(WIN9X_AUTO_OUT): $(WIN9X_AUTO_DEPENDENCIES) $(WIN9X_AUTO_RES)
+	@if not exist BIN mkdir BIN
+	@if not exist BIN\WIN9X mkdir BIN\WIN9X
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\WIN9X mkdir OBJ\WIN9X
+	cd /d OBJ\WIN9X && $(CC) $(CFLAGS) $(WIN9X_AUTO_BUILD_SOURCES) -fe=KAVAUTO.EXE $(LFLAGS) $(WIN_LIB_PATH) -"option resource=KAVAUTO.RES" shell32.lib
+	copy /Y OBJ\WIN9X\KAVAUTO.EXE $(WIN9X_AUTO_OUT)
 
-auto: $(AUTO_OUT)
+$(W2K_RES): KAVWIN.RC RES\KAVWIN.ICO SRC\COMMON\KAVRES.H
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\W2K mkdir OBJ\W2K
+	$(WRC) -q -r -bt=nt -fo=$(W2K_RES) KAVWIN.RC
+
+$(W2K_AUTO_RES): KAVAUTO.RC RES\KAVAUTO.ICO SRC\COMMON\KAVRES.H
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\W2K mkdir OBJ\W2K
+	$(WRC) -q -r -bt=nt -fo=$(W2K_AUTO_RES) KAVAUTO.RC
+
+$(W2K_OUT): $(W2K_DEPENDENCIES) $(W2K_RES)
+	@if not exist BIN mkdir BIN
+	@if not exist BIN\W2K mkdir BIN\W2K
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\W2K mkdir OBJ\W2K
+	cd /d OBJ\W2K && $(CC) $(CFLAGS) $(W2K_BUILD_SOURCES) -fe=KAVY2K.EXE $(LFLAGS) $(WIN_LIB_PATH) -"option resource=KAVY2K.RES" $(WIN_LIBS)
+	copy /Y OBJ\W2K\KAVY2K.EXE $(W2K_OUT)
+
+$(W2K_AUTO_OUT): $(W2K_AUTO_DEPENDENCIES) $(W2K_AUTO_RES)
+	@if not exist BIN mkdir BIN
+	@if not exist BIN\W2K mkdir BIN\W2K
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\W2K mkdir OBJ\W2K
+	cd /d OBJ\W2K && $(CC) $(CFLAGS) $(W2K_AUTO_BUILD_SOURCES) -fe=KAVY2KAUTO.EXE $(LFLAGS) $(WIN_LIB_PATH) -"option resource=KAVY2KAUTO.RES" shell32.lib
+	copy /Y OBJ\W2K\KAVY2KAUTO.EXE $(W2K_AUTO_OUT)
+
+$(DOS_OUT): $(DOS_DEPENDENCIES)
+	@if not exist BIN mkdir BIN
+	@if not exist BIN\DOS mkdir BIN\DOS
+	@if not exist OBJ mkdir OBJ
+	@if not exist OBJ\DOS mkdir OBJ\DOS
+	cd /d OBJ\DOS && $(DOS_CC) $(DOS_CFLAGS) $(DOS_BUILD_SOURCES) $(DOS_LIB_PATH) -fe=..\..\$(DOS_OUT)
+
+win9x: $(WIN9X_OUT) $(WIN9X_AUTO_OUT)
+
+w2k: $(W2K_OUT) $(W2K_AUTO_OUT)
+
+auto: $(WIN9X_AUTO_OUT)
 
 dos: $(DOS_OUT)
 
-$(DOS_OUT): $(DOS_SOURCES) $(DOS_HEADERS)
-	@if not exist bin mkdir bin
-	$(DOS_CC) $(DOS_CFLAGS) $(DOS_SOURCES) $(DOS_LIB_PATH) -fe=$(DOS_OUT)
-
 clean:
-	@if exist $(OUT) del $(OUT)
-	@if exist $(AUTO_OUT) del $(AUTO_OUT)
-	@if exist $(WIN_RES) del $(WIN_RES)
-	@if exist $(AUTO_RES) del $(AUTO_RES)
-	@if exist $(DOS_OUT) del $(DOS_OUT)
+	@if exist BIN\DOS\KAVDOS.EXE del BIN\DOS\KAVDOS.EXE
+	@if exist BIN\WIN9X\KAVWIN.EXE del BIN\WIN9X\KAVWIN.EXE
+	@if exist BIN\WIN9X\KAVAUTO.EXE del BIN\WIN9X\KAVAUTO.EXE
+	@if exist BIN\W2K\KAVY2K.EXE del BIN\W2K\KAVY2K.EXE
+	@if exist BIN\W2K\KAVY2KAUTO.EXE del BIN\W2K\KAVY2KAUTO.EXE
+	@if exist OBJ\DOS\*.obj del OBJ\DOS\*.obj
+	@if exist OBJ\WIN9X\*.obj del OBJ\WIN9X\*.obj
+	@if exist OBJ\W2K\*.obj del OBJ\W2K\*.obj
+	@if exist OBJ\WIN9X\*.RES del OBJ\WIN9X\*.RES
+	@if exist OBJ\W2K\*.RES del OBJ\W2K\*.RES
 
 dos-clean:
-	@if exist $(DOS_OUT) del $(DOS_OUT)
+	@if exist BIN\DOS\KAVDOS.EXE del BIN\DOS\KAVDOS.EXE
+	@if exist OBJ\DOS\*.obj del OBJ\DOS\*.obj
+
+win9x-clean:
+	@if exist BIN\WIN9X\KAVWIN.EXE del BIN\WIN9X\KAVWIN.EXE
+	@if exist BIN\WIN9X\KAVAUTO.EXE del BIN\WIN9X\KAVAUTO.EXE
+	@if exist OBJ\WIN9X\*.obj del OBJ\WIN9X\*.obj
+	@if exist OBJ\WIN9X\*.RES del OBJ\WIN9X\*.RES
+
+w2k-clean:
+	@if exist BIN\W2K\KAVY2K.EXE del BIN\W2K\KAVY2K.EXE
+	@if exist BIN\W2K\KAVY2KAUTO.EXE del BIN\W2K\KAVY2KAUTO.EXE
+	@if exist OBJ\W2K\*.obj del OBJ\W2K\*.obj
+	@if exist OBJ\W2K\*.RES del OBJ\W2K\*.RES

@@ -68,11 +68,16 @@ static int application_directory(char directory[MAX_PATH])
 
     length = GetModuleFileNameA(NULL, executable, sizeof(executable));
     if (length == 0 || length >= sizeof(executable)) {
+        kav_set_database_error("GetModuleFileNameA",
+                               "could not resolve executable path",
+                               GetLastError());
         return 0;
     }
     executable[length] = '\0';
     separator = strrchr(executable, '\\');
     if (separator == NULL) {
+        kav_set_database_error(executable, "executable path is invalid",
+                               ERROR_INVALID_NAME);
         return 0;
     }
     if (separator == executable + 2 && executable[1] == ':') {
@@ -88,8 +93,15 @@ static int application_path(const char *name, char path[MAX_PATH])
 {
     char directory[MAX_PATH];
 
-    return application_directory(directory) &&
-           append_path(path, directory, name);
+    if (!application_directory(directory)) {
+        return 0;
+    }
+    if (!append_path(path, directory, name)) {
+        kav_set_database_error(directory, "application path is too long",
+                               ERROR_BUFFER_OVERFLOW);
+        return 0;
+    }
+    return 1;
 }
 
 static int normalize_path(const char *source, char path[MAX_PATH])
@@ -98,6 +110,8 @@ static int normalize_path(const char *source, char path[MAX_PATH])
 
     length = GetFullPathNameA(source, MAX_PATH, path, NULL);
     if (length == 0 || length >= MAX_PATH) {
+        kav_set_database_error(source, "GetFullPathNameA failed",
+                               GetLastError());
         return 0;
     }
     while (length > 3 &&
@@ -127,53 +141,115 @@ static int missing_path_error(DWORD error)
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
 
-static int data_directory_exists(const char *name)
-{
-    DWORD attributes;
-
-    attributes = GetFileAttributesA(name);
-    return attributes != INVALID_FILE_ATTRIBUTES &&
-           (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
-}
-
-static int has_database_directory(const char *parent)
+static int check_database_directory(const char *parent, const char *name,
+                                    char path[MAX_PATH], DWORD *error)
 {
     char candidate[MAX_PATH];
+    DWORD attributes;
 
-    return append_path(candidate, parent, "VIRENDB") &&
-           data_directory_exists(candidate);
+    if (!append_path(candidate, parent, name)) {
+        *error = ERROR_BUFFER_OVERFLOW;
+        lstrcpynA(path, parent, MAX_PATH);
+        return -1;
+    }
+    attributes = GetFileAttributesA(candidate);
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+        *error = GetLastError();
+        lstrcpynA(path, candidate, MAX_PATH);
+        return missing_path_error(*error) ? 0 : -1;
+    }
+    if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        *error = ERROR_DIRECTORY;
+        lstrcpynA(path, candidate, MAX_PATH);
+        return -1;
+    }
+    lstrcpynA(path, candidate, MAX_PATH);
+    *error = NO_ERROR;
+    return 1;
+}
+
+static int parent_directory(char path[MAX_PATH])
+{
+    char *separator;
+
+    separator = strrchr(path, '\\');
+    if (separator == NULL) {
+        return 0;
+    }
+    if (separator == path + 2 && path[1] == ':') {
+        separator[1] = '\0';
+    } else {
+        if (separator == path) {
+            return 0;
+        }
+        *separator = '\0';
+    }
+    return 1;
+}
+
+static int has_database_directory(const char *parent, char path[MAX_PATH],
+                                  DWORD *error)
+{
+    int result;
+
+    result = check_database_directory(parent, KAV_DATABASE_DIR, path, error);
+    return result;
 }
 
 static int select_database_working_directory(void)
 {
     char application_dir[MAX_PATH];
-    char application_parent[MAX_PATH];
-    char *separator;
+    char candidate[MAX_PATH];
+    char database_path[MAX_PATH];
+    unsigned int depth;
+    DWORD error;
+    int result;
 
-    if (data_directory_exists("VIRENDB")) {
+    result = has_database_directory("", database_path, &error);
+    if (result == 1) {
         return 1;
     }
+    if (result < 0) {
+        kav_set_database_error(database_path, "GetFileAttributesA failed",
+                               error);
+        return 0;
+    }
     if (!application_directory(application_dir)) {
+        error = GetLastError();
+        kav_set_database_error("GetModuleFileNameA",
+                               "could not resolve executable directory",
+                               error);
         return 0;
     }
-    if (has_database_directory(application_dir)) {
-        return SetCurrentDirectoryA(application_dir) != 0;
+    lstrcpynA(candidate, application_dir, MAX_PATH);
+    for (depth = 0; depth < 3; ++depth) {
+        result = has_database_directory(candidate, database_path, &error);
+        if (result == 1) {
+            if (SetCurrentDirectoryA(candidate)) {
+                return 1;
+            }
+            error = GetLastError();
+            kav_set_database_error(candidate, "SetCurrentDirectoryA failed",
+                                   error);
+            return 0;
+        }
+        if (result < 0) {
+            kav_set_database_error(database_path,
+                                   "GetFileAttributesA failed", error);
+            return 0;
+        }
+        if (!parent_directory(candidate)) {
+            break;
+        }
     }
-    lstrcpynA(application_parent, application_dir, MAX_PATH);
-    separator = strrchr(application_parent, '\\');
-    if (separator == NULL) {
-        return 0;
-    }
-    if (separator == application_parent + 2 && application_parent[1] == ':') {
-        separator[1] = '\0';
+    if (!append_path(candidate, application_dir, KAV_DATABASE_DIR)) {
+        lstrcpynA(candidate, application_dir, MAX_PATH);
+        error = ERROR_BUFFER_OVERFLOW;
     } else {
-        *separator = '\0';
+        error = ERROR_PATH_NOT_FOUND;
     }
-    if (!has_database_directory(application_parent) ||
-        !SetCurrentDirectoryA(application_parent)) {
-        return 0;
-    }
-    return 1;
+    kav_set_database_error(candidate, "database directory not found", error);
+    return 0;
 }
 
 static int same_text(const char *left, const char *right)
@@ -335,14 +411,18 @@ static int contains_database_file(const char *directory, const char *pattern)
     int found;
 
     if (!append_path(search_path, directory, pattern)) {
+        kav_set_database_error(directory, "database pattern path too long",
+                               ERROR_BUFFER_OVERFLOW);
         return -1;
     }
     search = FindFirstFileA(search_path, &find_data);
     if (search == INVALID_HANDLE_VALUE) {
         error = GetLastError();
-        return error == ERROR_FILE_NOT_FOUND || error == ERROR_NO_MORE_FILES
-                   ? 0
-                   : -1;
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_NO_MORE_FILES) {
+            return 0;
+        }
+        kav_set_database_error(search_path, "FindFirstFileA failed", error);
+        return -1;
     }
     found = 0;
     do {
@@ -350,7 +430,16 @@ static int contains_database_file(const char *directory, const char *pattern)
             found = 1;
             break;
         }
-    } while (FindNextFileA(search, &find_data));
+        if (!FindNextFileA(search, &find_data)) {
+            error = GetLastError();
+            if (error != ERROR_NO_MORE_FILES) {
+                kav_set_database_error(search_path, "FindNextFileA failed",
+                                       error);
+                found = -1;
+            }
+            break;
+        }
+    } while (1);
     FindClose(search);
     return found;
 }
@@ -360,24 +449,49 @@ static int load_database(void)
     int has_hdb;
     int has_ndb;
     char database_date[11];
+    char error_message[MAX_PATH + 200];
+    const char *database_error;
+    unsigned long signature_count;
 
-    has_hdb = contains_database_file("VIRENDB", "KAVEXT.HDB");
-    has_ndb = contains_database_file("VIRENDB", "KAVEXT.NDB");
+    has_hdb = contains_database_file(KAV_DATABASE_DIR, "KAVEXT.HDB");
+    has_ndb = contains_database_file(KAV_DATABASE_DIR, "KAVEXT.NDB");
     if (has_hdb < 0 || has_ndb < 0) {
-        report_debug_message("KAVEXT-Dateien in VIRENDB konnten nicht "
-                             "geprueft werden.");
+        database_error = kav_get_database_error();
+        if (database_error != NULL) {
+            lstrcpynA(error_message, database_error, sizeof(error_message));
+            report_debug_message(error_message);
+            MessageBoxA(NULL, error_message, KAV_APP_NAME,
+                        MB_OK | MB_ICONERROR);
+        }
         return 0;
     }
     if (has_hdb || has_ndb) {
-        lstrcpyA(g_database_name, "VIRENDB");
+        lstrcpyA(g_database_name, KAV_DATABASE_DIR);
+        signature_count = 0;
+        if (kav_count_clamav_signatures(g_database_name, &signature_count,
+                                        NULL, NULL) != KAV_SCAN_OK) {
+            database_error = kav_get_database_error();
+            if (database_error != NULL) {
+                lstrcpynA(error_message, database_error,
+                          sizeof(error_message));
+                report_debug_message(error_message);
+                MessageBoxA(NULL, error_message, KAV_APP_NAME,
+                            MB_OK | MB_ICONERROR);
+            }
+            return 0;
+        }
         g_extended_database = 1;
         return 1;
     }
     if (kav_load_default_signatures(&g_signatures, &g_signature_count,
                                     database_date) != KAV_SCAN_OK) {
-        report_debug_message("Signaturen aus VIRENDB\\KAVWMINI.DAT oder "
-                             "VIRENDB\\KAVDOS.DAT konnten nicht geladen "
-                             "werden.");
+        database_error = kav_get_database_error();
+        if (database_error != NULL) {
+            lstrcpynA(error_message, database_error, sizeof(error_message));
+            report_debug_message(error_message);
+            MessageBoxA(NULL, error_message, KAV_APP_NAME,
+                        MB_OK | MB_ICONERROR);
+        }
         return 0;
     }
     return 1;
@@ -755,6 +869,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
 {
     WNDCLASSA window_class;
     char ini_path[MAX_PATH];
+    char error_message[MAX_PATH + 200];
+    const char *database_error;
     int result;
     MSG message;
 
@@ -769,17 +885,31 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
     g_quitting = 0;
 
     if (!application_path("KAVAUTO.INI", ini_path)) {
-        report_debug_message("Programm- oder INI-Pfad konnte nicht ermittelt "
-                             "werden.");
+        const char *path_error;
+
+        path_error = kav_get_database_error();
+        if (path_error != NULL) {
+            MessageBoxA(NULL, path_error, KAV_APP_NAME,
+                        MB_OK | MB_ICONERROR);
+        }
         return 1;
     }
     if (!select_database_working_directory()) {
-        report_debug_message("Datenbankordner im Arbeits- oder "
-                             "Programmverzeichnis konnte nicht gefunden "
-                             "werden.");
+        database_error = kav_get_database_error();
+        if (database_error != NULL) {
+            lstrcpynA(error_message, database_error, sizeof(error_message));
+        } else {
+            lstrcpynA(error_message,
+                      "Datenbankordner konnte nicht gefunden werden.",
+                      sizeof(error_message));
+        }
+        report_debug_message(error_message);
+        MessageBoxA(NULL, error_message, KAV_APP_NAME,
+                    MB_OK | MB_ICONERROR);
         return 1;
     }
     if (!load_watch_paths(ini_path) || !load_database()) {
+        kav_free_clamav_cache();
         kav_free_signatures(g_signatures);
         return 1;
     }

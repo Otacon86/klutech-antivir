@@ -186,6 +186,7 @@ static HANDLE open_read(const char *path)
         error = GetLastError();
         fprintf(stderr, "%s: CreateFileA failed (error %lu)\n",
                 path, (unsigned long)error);
+        kav_set_database_error(path, "CreateFileA failed", error);
         SetLastError(error);
     }
     return file;
@@ -200,12 +201,18 @@ static int handle_size(HANDLE file, const char *path, unsigned long *size)
     SetLastError(NO_ERROR);
     low_size = GetFileSize(file, &high_size);
     if (low_size == INVALID_FILE_SIZE && GetLastError() != NO_ERROR) {
+        DWORD error;
+
+        error = GetLastError();
         fprintf(stderr, "%s: GetFileSize failed (error %lu)\n",
-                path, (unsigned long)GetLastError());
+                path, (unsigned long)error);
+        kav_set_database_error(path, "GetFileSize failed", error);
         return 0;
     }
     if (high_size != 0) {
         fprintf(stderr, "%s: files larger than 4 GB are unsupported\n", path);
+        kav_set_database_error(path, "file exceeds the supported 4 GB size",
+                               ERROR_FILE_TOO_LARGE);
         return 0;
     }
     *size = (unsigned long)low_size;
@@ -824,6 +831,8 @@ static int load_ndb_index(const char *database_name,
     index = (KavNdbIndex *)calloc(1, sizeof(*index));
     if (index == NULL) {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        kav_set_database_error(database_name, "allocating NDB index failed",
+                               ERROR_NOT_ENOUGH_MEMORY);
         return KAV_SCAN_ERROR;
     }
     lstrcpynA(index->path, database_name, MAX_PATH);
@@ -834,6 +843,9 @@ static int load_ndb_index(const char *database_name,
     if (index->pair_heads == NULL || index->byte_heads == NULL) {
         free_ndb_index(index);
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        kav_set_database_error(database_name,
+                               "allocating NDB lookup tables failed",
+                               ERROR_NOT_ENOUGH_MEMORY);
         return KAV_SCAN_ERROR;
     }
     database = open_read(database_name);
@@ -891,6 +903,9 @@ static int load_ndb_index(const char *database_name,
                         ? ": not enough memory"
                         : (status == KAV_READ_TOO_LONG
                                ? ": line exceeds 64 KB" : ""));
+            kav_set_database_error(database_name,
+                                   "NDB line read or allocation failed",
+                                   error);
             result = KAV_SCAN_ERROR;
             break;
         }
@@ -970,6 +985,9 @@ static int load_ndb_index(const char *database_name,
         if (result == KAV_SCAN_ERROR) {
             fprintf(stderr, "%s:%lu: malformed or unsupported NDB entry\n",
                     database_name, reader.line_number);
+            kav_set_database_error(database_name,
+                                   "malformed or unsupported NDB entry",
+                                   error);
         }
         free_ndb_index(index);
         if (result == KAV_SCAN_ERROR) {
@@ -1322,6 +1340,8 @@ static int count_database_pattern(const char *directory,
 
     is_ndb = strcmp(pattern, "*.ndb") == 0;
     if (!append_database_path(search_path, directory, pattern)) {
+        kav_set_database_error(directory, "database search path is too long",
+                               ERROR_BUFFER_OVERFLOW);
         return KAV_SCAN_ERROR;
     }
     search = FindFirstFileA(search_path, &find_data);
@@ -1331,6 +1351,8 @@ static int count_database_pattern(const char *directory,
             find_error == ERROR_NO_MORE_FILES) {
             return KAV_SCAN_OK;
         }
+        kav_set_database_error(search_path, "FindFirstFileA failed",
+                               find_error);
         SetLastError(find_error);
         return KAV_SCAN_ERROR;
     }
@@ -1341,7 +1363,10 @@ static int count_database_pattern(const char *directory,
             (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
             if (!append_database_path(database_path, directory,
                                       find_data.cFileName)) {
-                error = NO_ERROR;
+                error = ERROR_BUFFER_OVERFLOW;
+                kav_set_database_error(directory,
+                                       "database file path is too long",
+                                       error);
                 result = KAV_SCAN_ERROR;
                 break;
             }
@@ -1401,6 +1426,9 @@ static int count_database_pattern(const char *directory,
                 }
                 if (status < 0) {
                     error = GetLastError();
+                    kav_set_database_error(database_path,
+                                           "HDB line read or allocation failed",
+                                           error);
                     result = KAV_SCAN_ERROR;
                     break;
                 }
@@ -1424,6 +1452,8 @@ next_database:
         if (!FindNextFileA(search, &find_data)) {
             find_error = GetLastError();
             if (find_error != ERROR_NO_MORE_FILES) {
+                kav_set_database_error(search_path, "FindNextFileA failed",
+                                       find_error);
                 SetLastError(find_error);
                 error = find_error;
                 result = KAV_SCAN_ERROR;
@@ -1449,6 +1479,7 @@ int kav_count_clamav_signatures(const char *database_directory,
     if (database_directory == NULL || signature_count == NULL) {
         return KAV_SCAN_ERROR;
     }
+    kav_clear_database_error();
     *signature_count = 0;
     database_count = 0;
     result = count_database_pattern(database_directory, "*.hdb",
@@ -1463,5 +1494,11 @@ int kav_count_clamav_signatures(const char *database_directory,
     if (result != KAV_SCAN_OK) {
         return result;
     }
-    return database_count == 0 ? KAV_SCAN_ERROR : KAV_SCAN_OK;
+    if (database_count == 0) {
+        kav_set_database_error(database_directory,
+                               "no HDB or NDB signature files found",
+                               ERROR_FILE_NOT_FOUND);
+        return KAV_SCAN_ERROR;
+    }
+    return KAV_SCAN_OK;
 }

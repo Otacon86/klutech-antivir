@@ -403,16 +403,32 @@ static int load_database_file(const char *database_name)
 static int load_default_database(void)
 {
     struct find_t entry;
-    char relative_path[] = "VIRENDB\\KAVDOS.DAT";
+    static const char *const candidates[] = {
+        "VIRENDB\\KAVDOS.DAT",
+        "..\\VIRENDB\\KAVDOS.DAT",
+        "..\\..\\VIRENDB\\KAVDOS.DAT"
+    };
+    const char *relative_path;
     unsigned int attributes;
+    unsigned int index;
     int find_result;
 
     attributes = _A_NORMAL | _A_RDONLY | _A_HIDDEN | _A_SYSTEM | _A_ARCH;
     default_database_path[0] = '\0';
-    find_result = _dos_findfirst(relative_path, attributes, &entry);
-    if (find_result != 0 || (entry.attrib & _A_SUBDIR) != 0) {
-        printf("Signaturdatei VIRENDB\\KAVDOS.DAT nicht gefunden "
-               "(DOS-Fehler %d).\n", find_result);
+    relative_path = NULL;
+    find_result = 0;
+    for (index = 0; index < sizeof(candidates) / sizeof(candidates[0]);
+         ++index) {
+        find_result = _dos_findfirst(candidates[index], attributes, &entry);
+        if (find_result == 0 && (entry.attrib & _A_SUBDIR) == 0) {
+            relative_path = candidates[index];
+            break;
+        }
+    }
+    if (relative_path == NULL) {
+        printf("VIRENDB\\KAVDOS.DAT nicht gefunden; zuletzt gepruefter Pfad "
+               "%s (DOS-Fehler %d).\n",
+               candidates[index - 1], find_result);
         return -1;
     }
     if (_fullpath(default_database_path, relative_path,

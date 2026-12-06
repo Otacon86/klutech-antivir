@@ -432,10 +432,12 @@ int kav_ui_run(HINSTANCE instance, int show_command,
     int database_load_result;
     DWORD window_style;
     DWORD database_attributes;
+    DWORD database_error_code;
     char database_date[11];
     int loaded;
     int extended_database_mode;
     unsigned long extended_signature_count;
+    const char *database_error;
 
     g_instance = instance;
     g_database_name[0] = '\0';
@@ -450,7 +452,9 @@ int kav_ui_run(HINSTANCE instance, int show_command,
         g_signature_mode = 1;
     } else if (has_extension(database_name, ".dat")) {
         if (strlen(database_name) >= sizeof(g_database_name)) {
-            MessageBoxA(NULL, "Datenbankpfad ist zu lang.", KAV_APP_NAME,
+            kav_set_database_error(database_name, "database path is too long",
+                                   ERROR_BUFFER_OVERFLOW);
+            MessageBoxA(NULL, kav_get_database_error(), KAV_APP_NAME,
                         MB_OK | MB_ICONERROR);
             return 1;
         }
@@ -460,14 +464,19 @@ int kav_ui_run(HINSTANCE instance, int show_command,
         g_signature_mode = 1;
     } else {
         if (strlen(database_name) >= sizeof(g_database_name)) {
-            MessageBoxA(NULL, "Datenbankpfad ist zu lang.", KAV_APP_NAME,
+            kav_set_database_error(database_name, "database path is too long",
+                                   ERROR_BUFFER_OVERFLOW);
+            MessageBoxA(NULL, kav_get_database_error(), KAV_APP_NAME,
                         MB_OK | MB_ICONERROR);
             return 1;
         }
         database_attributes = GetFileAttributesA(database_name);
         if (database_attributes == INVALID_FILE_ATTRIBUTES) {
-            MessageBoxA(NULL, "Datenbankpfad wurde nicht gefunden.",
-                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            database_error_code = GetLastError();
+            kav_set_database_error(database_name, "GetFileAttributesA failed",
+                                   database_error_code);
+            MessageBoxA(NULL, kav_get_database_error(), KAV_APP_NAME,
+                        MB_OK | MB_ICONERROR);
             return 1;
         }
         if ((database_attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
@@ -488,10 +497,11 @@ int kav_ui_run(HINSTANCE instance, int show_command,
         database_date[0] = '\0';
     }
     if (loaded != KAV_SCAN_OK) {
+        database_error = kav_get_database_error();
         MessageBoxA(NULL,
-                    "Virendatenbank konnte nicht geladen werden. "
-                    "Ohne Argument werden .dat-Dateien aus virendb "
-                    "erwartet.",
+                    database_error == NULL
+                        ? "Virendatenbank konnte nicht geladen werden."
+                        : database_error,
                     KAV_APP_NAME, MB_OK | MB_ICONERROR);
         return 1;
     }
@@ -575,9 +585,12 @@ int kav_ui_run(HINSTANCE instance, int show_command,
                 kav_free_signatures(g_signatures);
                 return 0;
             }
+            database_error = kav_get_database_error();
             MessageBoxA(g_window,
-                        "Erweiterte Datenbank konnte nicht vollstaendig "
-                        "eingelesen werden.",
+                        database_error == NULL
+                            ? "Erweiterte Datenbank konnte nicht "
+                              "vollstaendig eingelesen werden."
+                            : database_error,
                         KAV_APP_NAME, MB_OK | MB_ICONERROR);
             DestroyWindow(g_window);
             kav_free_clamav_cache();

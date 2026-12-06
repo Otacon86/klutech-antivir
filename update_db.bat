@@ -6,6 +6,7 @@ set "KAVDOS_STATUS=NOT CREATED"
 set "KAVWMINI_STATUS=NOT CREATED"
 set "KAVDOS_BYTES=0"
 set "KAVWMINI_BYTES=0"
+if not "%~1"=="" goto invalid_argument
 cd /d "%~dp0"
 if errorlevel 1 goto failed
 
@@ -25,6 +26,7 @@ if not exist "CLAMAV\*.cvd" (
     goto failed
 )
 
+:check_python
 echo Erzeuge Datenbanken direkt in VIRENDB\...
 python -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" >nul 2>nul
 if not errorlevel 1 goto use_python
@@ -57,15 +59,17 @@ if %KAVWMINI_BYTES% GTR 1228800 goto oversized_kavwmini
 set "KAVWMINI_STATUS=CREATED/UPDATED"
 
 set "RESULT=0"
-if exist "KAVDOSDB\." rd /s /q "KAVDOSDB"
-if exist "KAVEXT\." rd /s /q "KAVEXT"
-if exist "KAVWMINI\." rd /s /q "KAVWMINI"
 goto finish
 
 :generator_failed
 set "KAVEXT_STATUS=NOT CONFIRMED (GENERATOR FAILED)"
 set "KAVDOS_STATUS=NOT CONFIRMED (GENERATOR FAILED)"
 set "KAVWMINI_STATUS=NOT CONFIRMED (GENERATOR FAILED)"
+goto failed
+
+:invalid_argument
+echo Unbekannter Parameter: %~1
+echo Aufruf: update_db.bat
 goto failed
 
 :missing_kavext
@@ -99,14 +103,10 @@ echo   VIRENDB\KAVDOS.*:   %KAVDOS_STATUS%
 echo   VIRENDB\KAVWMINI.*: %KAVWMINI_STATUS%
 if "%KAVDOS_STATUS%"=="CREATED/UPDATED" echo   KAVDOS-Groesse: %KAVDOS_BYTES% / 262144 Bytes
 if "%KAVWMINI_STATUS%"=="CREATED/UPDATED" echo   KAVWMINI-Groesse: %KAVWMINI_BYTES% / 1228800 Bytes
-if exist "KAVDOSDB\." echo Hinweis: KAVDOSDB\ blieb erhalten.
-if exist "KAVEXT\." echo Hinweis: KAVEXT\ blieb erhalten.
-if exist "KAVWMINI\." echo Hinweis: KAVWMINI\ blieb erhalten.
 if "%RESULT%"=="0" (
-    echo Alle drei Datenbanktypen liegen im gemeinsamen Ordner VIRENDB\.
+    echo Datenbanken erfolgreich aktualisiert.
 ) else (
     echo Datenbank-Aktualisierung fehlgeschlagen.
 )
 echo.
-pause
 exit /b %RESULT%

@@ -7,6 +7,8 @@
 #define KAV_APP_NAME "KLUTECH ANTIVIR"
 #define KAV_AUTHOR "Otacon86"
 
+#define KAV_DATABASE_DIR "VIRENDB"
+
 #define KAV_LINE_SIZE 4096
 #define KAV_IO_SIZE 4096
 #define KAV_MATCH_NAME_SIZE 128
@@ -81,6 +83,10 @@ int kav_load_signature_file(const char *database_name,
 int kav_load_default_signatures(KavSignature **signatures,
                                 unsigned long *signature_count,
                                 char database_date[11]);
+void kav_set_database_error(const char *path, const char *operation,
+                            DWORD error);
+const char *kav_get_database_error(void);
+void kav_clear_database_error(void);
 void kav_free_signatures(KavSignature *signatures);
 int kav_scan_hdb(const char *file_name, const char *database_name,
                  int *match_count, KavScanProgressCallback callback,

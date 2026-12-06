@@ -1,8 +1,12 @@
 #include <stdio.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include "kav.h"
+
+#define KAV_DATABASE_ERROR_SIZE (MAX_PATH + 192)
+#define KAV_DATABASE_ROOT_COUNT 6
 
 #ifndef FILE_ATTRIBUTE_REPARSE_POINT
 #define FILE_ATTRIBUTE_REPARSE_POINT 0x00000400UL
@@ -22,6 +26,35 @@ typedef struct KavTreeScanContext {
     unsigned long findings;
     int had_errors;
 } KavTreeScanContext;
+
+static char g_database_error[KAV_DATABASE_ERROR_SIZE];
+
+void kav_set_database_error(const char *path, const char *operation,
+                            DWORD error)
+{
+    const char *error_path;
+    const char *error_operation;
+
+    error_path = path == NULL ? "(unknown database path)" : path;
+    error_operation = operation == NULL ? "database operation failed"
+                                        : operation;
+    wsprintfA(g_database_error, "%s: %s (GetLastError=%lu)",
+              error_path, error_operation, (unsigned long)error);
+    OutputDebugStringA("KLUTECH ANTIVIR: ");
+    OutputDebugStringA(g_database_error);
+    OutputDebugStringA("\r\n");
+    SetLastError(error);
+}
+
+const char *kav_get_database_error(void)
+{
+    return g_database_error[0] == '\0' ? NULL : g_database_error;
+}
+
+void kav_clear_database_error(void)
+{
+    g_database_error[0] = '\0';
+}
 
 static int append_path(char output[MAX_PATH], const char *parent,
                        const char *name)
@@ -170,17 +203,34 @@ static int load_signature_file(const char *database_name,
                                char fallback_date[11])
 {
     FILE *database;
+    HANDLE probe;
     char line[KAV_LINE_SIZE];
     char modified_date[11];
     KavSignature signature;
     unsigned long line_number;
     size_t length;
     int parsed;
+    DWORD error;
 
+    probe = CreateFileA(database_name, GENERIC_READ,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (probe == INVALID_HANDLE_VALUE) {
+        error = GetLastError();
+        kav_set_database_error(database_name, "CreateFileA failed", error);
+        fprintf(stderr, "%s: CreateFileA failed (GetLastError=%lu)\n",
+                database_name, (unsigned long)error);
+        return 0;
+    }
+    CloseHandle(probe);
+    SetLastError(NO_ERROR);
     database = fopen(database_name, "r");
     if (database == NULL) {
-        fprintf(stderr, "%s: cannot open signature database\n",
-                database_name);
+        error = GetLastError();
+        kav_set_database_error(database_name, "fopen failed", error);
+        fprintf(stderr,
+                "%s: fopen failed (GetLastError=%lu, errno=%d)\n",
+                database_name, (unsigned long)error, errno);
         return 0;
     }
     modified_date[0] = '\0';
@@ -194,6 +244,9 @@ static int load_signature_file(const char *database_name,
             fprintf(stderr, "%s:%lu: overlong database line\n",
                     database_name, line_number);
             fclose(database);
+            kav_set_database_error(database_name,
+                                   "overlong database line",
+                                   ERROR_INVALID_DATA);
             return 0;
         }
         if (length > 0 && line[length - 1U] == '\n') {
@@ -210,6 +263,9 @@ static int load_signature_file(const char *database_name,
                 fprintf(stderr, "%s:%lu: invalid database date\n",
                         database_name, line_number);
                 fclose(database);
+                kav_set_database_error(database_name,
+                                       "invalid database date",
+                                       ERROR_INVALID_DATA);
                 return 0;
             }
             if (parsed > 0) {
@@ -222,23 +278,38 @@ static int load_signature_file(const char *database_name,
             fprintf(stderr, "%s:%lu: invalid signature line\n",
                     database_name, line_number);
             fclose(database);
+            kav_set_database_error(database_name,
+                                   "invalid signature line",
+                                   ERROR_INVALID_DATA);
             return 0;
         }
         if (parsed > 0 &&
             !append_loaded_signature(signatures, count, capacity,
                                      &signature)) {
-            fprintf(stderr, "Not enough memory to load signatures\n");
+            fprintf(stderr, "%s: not enough memory to load signatures\n",
+                    database_name);
             fclose(database);
+            kav_set_database_error(database_name,
+                                   "not enough memory to load signatures",
+                                   ERROR_NOT_ENOUGH_MEMORY);
             return 0;
         }
     }
     if (ferror(database)) {
+        error = GetLastError();
         fprintf(stderr, "%s: error reading signature database\n",
                 database_name);
         fclose(database);
+        kav_set_database_error(database_name,
+                               "error reading signature database", error);
         return 0;
     }
-    fclose(database);
+    if (fclose(database) != 0) {
+        error = GetLastError();
+        kav_set_database_error(database_name,
+                               "closing signature database failed", error);
+        return 0;
+    }
     return 1;
 }
 
@@ -249,22 +320,27 @@ int kav_load_signature_file(const char *database_name,
 {
     unsigned long capacity;
     char fallback_date[11];
+    int loaded;
 
     if (database_name == NULL || signatures == NULL ||
         signature_count == NULL || database_date == NULL) {
         return KAV_SCAN_ERROR;
     }
+    kav_clear_database_error();
     *signatures = NULL;
     *signature_count = 0;
     memset(database_date, 0, 11);
     memset(fallback_date, 0, sizeof(fallback_date));
     capacity = 0;
-    if (!load_signature_file(database_name, signatures, signature_count,
-                             &capacity, database_date, fallback_date) ||
-        *signature_count == 0) {
-        if (*signature_count == 0) {
+    loaded = load_signature_file(database_name, signatures, signature_count,
+                                  &capacity, database_date, fallback_date);
+    if (!loaded || *signature_count == 0) {
+        if (loaded && *signature_count == 0) {
             fprintf(stderr, "%s: database contains no signatures\n",
                     database_name);
+            kav_set_database_error(database_name,
+                                   "database contains no signatures",
+                                   ERROR_INVALID_DATA);
         }
         free(*signatures);
         *signatures = NULL;
@@ -277,68 +353,202 @@ int kav_load_signature_file(const char *database_name,
     return KAV_SCAN_OK;
 }
 
-static int find_database_file(const char *directory, const char *name,
-                              char output[MAX_PATH])
+static int parent_directory(char path[MAX_PATH])
 {
-    DWORD attributes;
+    char *separator;
 
-    if (!append_path(output, directory, name)) {
+    separator = strrchr(path, '\\');
+    if (separator == NULL) {
         return 0;
     }
-    attributes = GetFileAttributesA(output);
-    return attributes != INVALID_FILE_ATTRIBUTES &&
-           (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0;
+    if (separator == path + 2 && path[1] == ':') {
+        separator[1] = '\0';
+    } else {
+        if (separator == path) {
+            return 0;
+        }
+        *separator = '\0';
+    }
+    return 1;
 }
 
-static int find_default_signature_file(char output[MAX_PATH])
+static int add_search_root(char roots[KAV_DATABASE_ROOT_COUNT][MAX_PATH],
+                           unsigned int *count, const char *root)
 {
-    char candidates[3][MAX_PATH];
+    unsigned int index;
+
+    for (index = 0; index < *count; ++index) {
+        if (lstrcmpiA(roots[index], root) == 0) {
+            return 1;
+        }
+    }
+    if (*count >= KAV_DATABASE_ROOT_COUNT ||
+        strlen(root) >= MAX_PATH) {
+        return 0;
+    }
+    lstrcpynA(roots[*count], root, MAX_PATH);
+    ++(*count);
+    return 1;
+}
+
+static void add_search_root_and_parents(
+    char roots[KAV_DATABASE_ROOT_COUNT][MAX_PATH], unsigned int *count,
+    const char *root)
+{
+    char candidate[MAX_PATH];
+    unsigned int depth;
+
+    lstrcpynA(candidate, root, MAX_PATH);
+    for (depth = 0; depth < 3; ++depth) {
+        if (!add_search_root(roots, count, candidate) ||
+            !parent_directory(candidate)) {
+            break;
+        }
+    }
+}
+
+static int collect_search_roots(
+    char roots[KAV_DATABASE_ROOT_COUNT][MAX_PATH],
+    unsigned int *root_count)
+{
+    char current_directory[MAX_PATH];
     char executable[MAX_PATH];
     char application_directory[MAX_PATH];
     char *separator;
     DWORD length;
-    unsigned int candidate_count;
-    unsigned int index;
+    DWORD error;
 
-    candidate_count = 1;
-    lstrcpynA(candidates[0], "VIRENDB", MAX_PATH);
+    *root_count = 0;
+    length = GetCurrentDirectoryA(MAX_PATH, current_directory);
+    if (length == 0 || length >= MAX_PATH) {
+        error = GetLastError();
+        kav_set_database_error("GetCurrentDirectoryA",
+                               "could not resolve working directory", error);
+    } else {
+        add_search_root_and_parents(roots, root_count, current_directory);
+    }
     length = GetModuleFileNameA(NULL, executable, MAX_PATH);
     if (length != 0 && length < MAX_PATH) {
         executable[length] = '\0';
         separator = strrchr(executable, '\\');
         if (separator != NULL) {
-            if (separator == executable + 2 && executable[1] == ':') {
-                separator[1] = '\0';
-            } else {
-                *separator = '\0';
-            }
+            *separator = '\0';
             lstrcpynA(application_directory, executable, MAX_PATH);
-            if (append_path(candidates[candidate_count],
-                            application_directory, "VIRENDB")) {
-                ++candidate_count;
-            }
-            separator = strrchr(application_directory, '\\');
-            if (separator != NULL) {
-                if (separator == application_directory + 2 &&
-                    application_directory[1] == ':') {
-                    separator[1] = '\0';
-                } else {
-                    *separator = '\0';
-                }
-                if (candidate_count < 3 &&
-                    append_path(candidates[candidate_count],
-                                application_directory, "VIRENDB")) {
-                    ++candidate_count;
-                }
-            }
+            add_search_root_and_parents(roots, root_count,
+                                        application_directory);
         }
+    } else {
+        error = GetLastError();
+        kav_set_database_error("GetModuleFileNameA",
+                               "could not resolve executable directory",
+                               error);
     }
-    for (index = 0; index < candidate_count; ++index) {
-        if (find_database_file(candidates[index], "KAVWMINI.DAT", output) ||
-            find_database_file(candidates[index], "KAVDOS.DAT", output)) {
+    return *root_count != 0;
+}
+
+static int search_database_folder(
+    char roots[KAV_DATABASE_ROOT_COUNT][MAX_PATH],
+    unsigned int root_count, const char *folder,
+    const char *const *file_names, unsigned int file_name_count,
+    char output[MAX_PATH], int *directory_found, DWORD *last_error)
+{
+    char directory[MAX_PATH];
+    unsigned int root_index;
+    unsigned int file_index;
+    DWORD attributes;
+
+    *directory_found = 0;
+    *last_error = ERROR_PATH_NOT_FOUND;
+    for (root_index = 0; root_index < root_count; ++root_index) {
+        if (!append_path(directory, roots[root_index], folder)) {
+            *last_error = ERROR_BUFFER_OVERFLOW;
+            lstrcpynA(output, roots[root_index], MAX_PATH);
+            continue;
+        }
+        attributes = GetFileAttributesA(directory);
+        if (attributes == INVALID_FILE_ATTRIBUTES) {
+            *last_error = GetLastError();
+            if (*last_error != ERROR_FILE_NOT_FOUND &&
+                *last_error != ERROR_PATH_NOT_FOUND) {
+                kav_set_database_error(directory, "GetFileAttributesA failed",
+                                       *last_error);
+                return -1;
+            }
+            lstrcpynA(output, directory, MAX_PATH);
+            continue;
+        }
+        if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+            *last_error = ERROR_DIRECTORY;
+            lstrcpynA(output, directory, MAX_PATH);
+            kav_set_database_error(directory,
+                                   "database path is not a directory",
+                                   *last_error);
+            return -1;
+        }
+        *directory_found = 1;
+        for (file_index = 0; file_index < file_name_count; ++file_index) {
+            if (!append_path(output, directory, file_names[file_index])) {
+                *last_error = ERROR_BUFFER_OVERFLOW;
+                kav_set_database_error(directory,
+                                       "database file path is too long",
+                                       *last_error);
+                return -1;
+            }
+            attributes = GetFileAttributesA(output);
+            if (attributes == INVALID_FILE_ATTRIBUTES) {
+                *last_error = GetLastError();
+                if (*last_error != ERROR_FILE_NOT_FOUND &&
+                    *last_error != ERROR_PATH_NOT_FOUND) {
+                    kav_set_database_error(output,
+                                           "GetFileAttributesA failed",
+                                           *last_error);
+                    return -1;
+                }
+                continue;
+            }
+            if ((attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                *last_error = ERROR_DIRECTORY;
+                kav_set_database_error(output,
+                                       "database file path is a directory",
+                                       *last_error);
+                return -1;
+            }
             return 1;
         }
     }
+    return 0;
+}
+
+static int find_default_signature_file(char output[MAX_PATH])
+{
+    static const char *const standard_files[] = {
+        "KAVWMINI.DAT", "KAVDOS.DAT"
+    };
+    char roots[KAV_DATABASE_ROOT_COUNT][MAX_PATH];
+    unsigned int root_count;
+    int directory_found;
+    int result;
+    DWORD error;
+
+    output[0] = '\0';
+    if (!collect_search_roots(roots, &root_count)) {
+        return 0;
+    }
+    result = search_database_folder(
+        roots, root_count, KAV_DATABASE_DIR, standard_files,
+        sizeof(standard_files) / sizeof(standard_files[0]), output,
+        &directory_found, &error);
+    if (result != 0) {
+        return result;
+    }
+    if (output[0] == '\0') {
+        lstrcpynA(output, KAV_DATABASE_DIR, MAX_PATH);
+    }
+    kav_set_database_error(output,
+                           directory_found
+                               ? "signature database file not found"
+                               : "database directory not found",
+                           error);
     return 0;
 }
 
@@ -352,8 +562,9 @@ int kav_load_default_signatures(KavSignature **signatures,
         database_date == NULL) {
         return KAV_SCAN_ERROR;
     }
-    if (!find_default_signature_file(database_name)) {
-        fprintf(stderr, "VIRENDB: KAVWMINI.DAT or KAVDOS.DAT not found\n");
+    kav_clear_database_error();
+    if (find_default_signature_file(database_name) != 1) {
+        fprintf(stderr, "%s\n", g_database_error);
         return KAV_SCAN_ERROR;
     }
     return kav_load_signature_file(database_name, signatures,

@@ -1,5 +1,6 @@
 # Build outputs
-bin/
+BIN/
+OBJ/
 build/
 __pycache__/
 *.obj
@@ -14,6 +15,4 @@ CLAMAV/
 *.ndb
 
 # Locally stored database collections
-update_cache/
-virendb/HDB/
-KAVEXT/
+VIRENDB/

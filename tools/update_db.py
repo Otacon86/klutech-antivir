@@ -119,6 +119,7 @@ def unpack_cvd_files(sigtool: str, databases: list):
 def main() -> int:
     if sys.version_info < (3, 8):
         raise RuntimeError("Python 3.8 or newer is required")
+
     VIRENDB_DIR.mkdir(parents=True, exist_ok=True)
     CLAMAV_DIR.mkdir(parents=True, exist_ok=True)
     databases = find_cvd_files()

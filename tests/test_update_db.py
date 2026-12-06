@@ -136,6 +136,10 @@ class UpdateDatabaseTests(unittest.TestCase):
                     ),
                     encoding="ascii",
                 )
+                Path(cwd, "main.hdb").write_text(
+                    "a" * 32 + ":12:Main.Hash\n",
+                    encoding="ascii",
+                )
                 return SimpleNamespace(returncode=0)
 
             with ExitStack() as stack:
@@ -179,6 +183,10 @@ class UpdateDatabaseTests(unittest.TestCase):
             self.assertGreater(mini_path.stat().st_size, len(dos_database))
             self.assertLessEqual(
                 mini_path.stat().st_size, update_db.MAX_MINI_DATABASE_BYTES
+            )
+            self.assertEqual(
+                {path.name for path in virendb_dir.iterdir()},
+                {"KAVEXT.HDB", "KAVEXT.NDB", "KAVDOS.DAT", "KAVWMINI.DAT"},
             )
 
 

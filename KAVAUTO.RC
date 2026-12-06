@@ -1,3 +1,32 @@
-#include "include\kavres.h"
+#include "SRC\COMMON\KAVRES.H"
 
 IDI_KAVAUTO ICON "RES\\KAVAUTO.ICO"
+
+LANGUAGE 0x07, 0x01
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,2612,7,0
+ PRODUCTVERSION 0,2612,7,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS 0x4L
+ FILETYPE 0x1L
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040704E4"
+        BEGIN
+            VALUE "CompanyName", "KLUTECH\0"
+            VALUE "FileDescription", "KLUTECH ANTIVIR - Echtzeit-Waechter fuer Windows\0"
+            VALUE "FileVersion", "0.2612.07\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026-2027 KLUTECH (Otacon86) - MIT License\0"
+            VALUE "ProductName", "KLUTECH ANTIVIR 2027\0"
+            VALUE "ProductVersion", "0.2612.07\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0407, 1252
+    END
+END

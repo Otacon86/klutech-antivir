@@ -4,7 +4,8 @@
 **Autor:** Otacon86
 
 KLUTECH ANTIVIR ist ein kleines On-Demand-Scanprojekt mit getrennten
-Programmen für MS-DOS 6.00 und Windows 95/98. Es ist ein historisches Lern-
+Programmen für MS-DOS 6.00, Windows 95/98 und einem optionalen
+Windows-2000/XP-Zweig. Es ist ein historisches Lern-
 und Demonstrationsprojekt, kein vollständiger oder aktueller Virenschutz.
 Die enthaltene Beispielsignatur ist harmlos und erkennt keine Schadsoftware.
 Verwende das Programm nicht als Ersatz für aktuelle Sicherheitssoftware.
@@ -32,7 +33,7 @@ Verwende das Programm nicht als Ersatz für aktuelle Sicherheitssoftware.
   ereignisbasiert auf Dateiänderungen in den konfigurierten Ordnern und scannt
   nur ausgewählte ausführbare Dateitypen bis 4 MB.
 - KAVDOS und der DAT-Fallback von KAVWIN/KAVAUTO laden einfache
-  `.dat`-Signaturen aus `virendb\`. Das gemeinsame Format `NAME=HEXBYTES`
+  `.dat`-Signaturen aus `VIRENDB\`. Das gemeinsame Format `NAME=HEXBYTES`
   wird verwendet. KAVDOS begrenzt die Datenbank auf 4.096 Signaturen und
   262.144 Bytes; die Windows-Mini-Datenbank darf bis zu 1.228.800 Bytes groß
   sein.
@@ -44,7 +45,8 @@ Verwende das Programm nicht als Ersatz für aktuelle Sicherheitssoftware.
 
 Die **Diskettenversion (1,44 MB)** kann KAVWIN, KAVAUTO, KAVDOS,
 `README.TXT`, `LICENSE` und die kompakten Datenbanken in `VIRENDB\` enthalten.
-KAVWIN verwendet `KAVWMINI.DAT`, KAVDOS benötigt `KAVDOS.DAT`. Quellcode,
+KAVWIN verwendet `KAVWMINI.DAT`, KAVDOS benötigt `KAVDOS.DAT`. Die Programme
+liegen in den Plattformordnern unter `BIN\`. Quellcode,
 Build-Werkzeuge und große ClamAV-Datenbanken gehören nicht auf die Diskette.
 Einen eventuell vorhandenen älteren Ordner `virendb\HDB\` nicht in die
 Floppy-Ausgabe übernehmen.
@@ -60,7 +62,8 @@ enthält nicht automatisch eine vollständige oder aktuelle ClamAV-Datenbank.
 ## Systemanforderungen und Build
 
 - **MS-DOS:** MS-DOS 6.00, 16-Bit Large-Modell (`-ml`), mindestens 2 MB RAM.
-- **Windows:** Windows 95 oder Windows 98.
+- **Windows:** Windows 95/98 für den Basiszweig; Windows 2000/XP für den
+  W2K-Zweig.
 - **Build:** Open Watcom V2 mit `wcl`, `wcl386`, `wmake` und `wrc`, sowie
   Python 3.8 oder neuer.
 
@@ -71,10 +74,16 @@ wmake
 ```
 
 Der Gesamtlauf erzeugt zuerst `RES\KAVWIN.ICO` und `RES\KAVAUTO.ICO`,
-kompiliert `KAVWIN.RC` und `KAVAUTO.RC` und erstellt anschließend
-`bin\KAVWIN.exe`, `bin\KAVAUTO.EXE` und `bin\KAVDOS.EXE`. Alle Programm-,
-Ressourcen- und Icondateinamen sind 8.3-konform. `wmake dos` baut weiterhin
-nur den DOS-Scanner.
+kompiliert `KAVWIN.RC` und `KAVAUTO.RC` und erstellt Programme unter
+`BIN\DOS\`, `BIN\WIN9X\` und `BIN\W2K\`. Die Plattformquellen liegen unter
+`SRC\DOS\`, `SRC\WIN9X\`, `SRC\W2K\` und `SRC\COMMON\`; Build-Zwischendateien
+kommen nach `OBJ\`. `wmake dos`, `wmake win9x` und `wmake w2k` bauen einzelne
+Plattformen. `BUILDW2K.BAT` baut den W2K-Zweig.
+
+Alle Windows-Varianten suchen ihre Datenbank relativ zur EXE und zum
+Arbeitsverzeichnis in der gemeinsamen `VIRENDB\`. KAVWIN und KAVAUTO laden
+bevorzugt `KAVEXT.HDB`/`KAVEXT.NDB`, mit DAT-Fallback auf `KAVWMINI.DAT` oder
+`KAVDOS.DAT`. W2K verwendet dieselben vollständigen Datenbankdateien.
 
 ## Bedienung
 
@@ -87,8 +96,8 @@ KAVDOS C:\DATEIEN
 ```
 
 Ohne zusätzliches Argument lädt KAVDOS `VIRENDB\KAVDOS.DAT` relativ zum
-aktuellen Arbeitsverzeichnis. Eine eigene DAT-Datei kann als zweites Argument
-angegeben werden:
+Arbeitsverzeichnis oder zur Projektwurzel. Eine eigene DAT-Datei kann als
+zweites Argument angegeben werden:
 
 ```bat
 KAVDOS C:\DATEIEN C:\SIGNATUR\BASIC.DAT
@@ -99,23 +108,23 @@ bricht den Scan ab.
 
 ### Windows 95/98
 
-Starte `bin\KAVWIN.exe`, wähle ein Laufwerk oder Verzeichnis und klicke auf
-**Scan starten**. Fortschritt, geprüfte Dateien und Funde werden angezeigt;
+Starte `BIN\WIN9X\KAVWIN.EXE`, wähle ein Laufwerk oder Verzeichnis und klicke
+auf **Scan starten**. Fortschritt, geprüfte Dateien und Funde werden angezeigt;
 der Scan lässt sich abbrechen. Nach Abschluss oder Abbruch zeigt ein Dialog
 die Scan-Zusammenfassung mit bis zu zwölf Fundpfaden und Signaturnamen.
 
 Ohne Datenbankargument lädt KAVWIN zuerst `VIRENDB\KAVEXT.HDB` /
 `VIRENDB\KAVEXT.NDB`, falls vorhanden; andernfalls nutzt es
-`VIRENDB\KAVWMINI.DAT` oder `VIRENDB\KAVDOS.DAT`. Gesucht wird zuerst relativ
-zum aktuellen Arbeitsverzeichnis, danach neben der EXE und im
-übergeordneten Verzeichnis. Eine alternative DAT-, HDB- oder NDB-Datei kann
-beim Start übergeben werden. Für die erweiterte Datenbank siehe
+`VIRENDB\KAVWMINI.DAT` oder `VIRENDB\KAVDOS.DAT`. Gesucht wird im
+Arbeitsverzeichnis sowie neben der EXE und in übergeordneten Projektordnern.
+Eine alternative DAT-, HDB- oder NDB-Datei kann beim Start übergeben werden.
+Für die erweiterte Datenbank siehe
 [KAVEXT](#erweiterte-datenbank-für-kavwin).
 
 ### KAVAUTO (Windows 95/98)
 
-Starte `bin\KAVAUTO.EXE` aus dem Projektverzeichnis. Der Wächter erscheint nur
-als Tray-Icon. Das Kontextmenü schaltet die Überwachung aus/ein, startet
+Starte `BIN\WIN9X\KAVAUTO.EXE` aus dem Projektverzeichnis. Der Wächter
+erscheint nur als Tray-Icon. Das Kontextmenü schaltet die Überwachung aus/ein, startet
 `KAVWIN.exe` oder beendet KAVAUTO. Beim Wiederaufnehmen wird ein einmaliger
 Abgleich der überwachten Ordner ausgeführt.
 
@@ -204,9 +213,10 @@ neuer sowie `sigtool` aus einer ClamAV-Installation. `sigtool` muss im `PATH`
 liegen oder sein Installationsordner über `CLAMAV_HOME` angegeben sein.
 
 Der Updater erzeugt direkt in `VIRENDB\` die vier Dateien `KAVEXT.HDB`,
-`KAVEXT.NDB`, `KAVDOS.DAT` und `KAVWMINI.DAT`. `KAVDOS.DAT` bleibt auf 256
-Signaturen begrenzt; `KAVWMINI.DAT` enthält so viele unterstützte Signaturen,
-wie in das Limit von 1.228.800 Bytes (1,2 MB) passen.
+`KAVEXT.NDB`, `KAVDOS.DAT` und `KAVWMINI.DAT`. `KAVDOS.DAT` ist auf 4.096
+Signaturen und 262.144 Bytes begrenzt; `KAVWMINI.DAT` enthält so viele
+unterstützte Signaturen, wie in das Limit von 1.228.800 Bytes (1,2 MB) passen.
+Alle Plattformen verwenden ausschließlich diese gemeinsame Datenbankstruktur.
 
 ### Erweiterte Datenbank für KAVWIN
 
@@ -216,7 +226,7 @@ KAVDOS bleibt auf 4.096 Signaturen / 262.144 Bytes begrenzt; KAVWMINI wird
 separat bis 1.228.800 Bytes gefüllt. Starte KAVWIN aus dem Projektverzeichnis:
 
 ```bat
-bin\KAVWIN.exe VIRENDB
+BIN\WIN9X\KAVWIN.EXE VIRENDB
 ```
 
 Beim Start zeigt KAVWIN den Ladevorgang und die Anzahl unterstützter

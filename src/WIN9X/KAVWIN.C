@@ -1,5 +1,7 @@
 #include "kav.h"
 
+#define KAV_SEARCH_ROOT_COUNT 6
+
 static int append_path(char output[MAX_PATH], const char *parent,
                        const char *name)
 {
@@ -23,6 +25,52 @@ static int append_path(char output[MAX_PATH], const char *parent,
     return 1;
 }
 
+static int parent_directory(char path[MAX_PATH])
+{
+    char *separator;
+
+    separator = strrchr(path, '\\');
+    if (separator == NULL) {
+        return 0;
+    }
+    if (separator == path + 2 && path[1] == ':') {
+        separator[1] = '\0';
+    } else {
+        if (separator == path) {
+            return 0;
+        }
+        *separator = '\0';
+    }
+    return 1;
+}
+
+static void add_search_roots(char roots[KAV_SEARCH_ROOT_COUNT][MAX_PATH],
+                             unsigned int *root_count, const char *base)
+{
+    char candidate[MAX_PATH];
+    unsigned int depth;
+    unsigned int index;
+    int duplicate;
+
+    lstrcpynA(candidate, base, MAX_PATH);
+    for (depth = 0; depth < 3; ++depth) {
+        duplicate = 0;
+        for (index = 0; index < *root_count; ++index) {
+            if (lstrcmpiA(roots[index], candidate) == 0) {
+                duplicate = 1;
+                break;
+            }
+        }
+        if (!duplicate && *root_count < KAV_SEARCH_ROOT_COUNT) {
+            lstrcpynA(roots[*root_count], candidate, MAX_PATH);
+            ++(*root_count);
+        }
+        if (!parent_directory(candidate)) {
+            break;
+        }
+    }
+}
+
 static int extended_directory(const char *parent,
                               char database_name[MAX_PATH])
 {
@@ -32,7 +80,7 @@ static int extended_directory(const char *parent,
     int has_hdb;
     int has_ndb;
 
-    if (!append_path(database_directory, parent, "VIRENDB")) {
+    if (!append_path(database_directory, parent, KAV_DATABASE_DIR)) {
         return 0;
     }
     attributes = GetFileAttributesA(database_directory);
@@ -53,49 +101,36 @@ static int extended_directory(const char *parent,
 
 static int select_extended_database(char database_name[MAX_PATH])
 {
+    char roots[KAV_SEARCH_ROOT_COUNT][MAX_PATH];
+    char current_directory[MAX_PATH];
     char executable[MAX_PATH];
     char application_directory[MAX_PATH];
-    char parent_directory[MAX_PATH];
     char *separator;
     DWORD length;
-    DWORD attributes;
+    unsigned int root_count;
+    unsigned int index;
 
-    attributes = GetFileAttributesA("VIRENDB");
-    if (attributes != INVALID_FILE_ATTRIBUTES &&
-        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-        if (extended_directory("", database_name)) {
+    root_count = 0;
+    length = GetCurrentDirectoryA(MAX_PATH, current_directory);
+    if (length != 0 && length < MAX_PATH) {
+        add_search_roots(roots, &root_count, current_directory);
+    }
+    length = GetModuleFileNameA(NULL, executable, MAX_PATH);
+    if (length != 0 && length < MAX_PATH) {
+        executable[length] = '\0';
+        separator = strrchr(executable, '\\');
+        if (separator != NULL) {
+            *separator = '\0';
+            lstrcpynA(application_directory, executable, MAX_PATH);
+            add_search_roots(roots, &root_count, application_directory);
+        }
+    }
+    for (index = 0; index < root_count; ++index) {
+        if (extended_directory(roots[index], database_name)) {
             return 1;
         }
     }
-    length = GetModuleFileNameA(NULL, executable, MAX_PATH);
-    if (length == 0 || length >= MAX_PATH) {
-        return 0;
-    }
-    executable[length] = '\0';
-    separator = strrchr(executable, '\\');
-    if (separator == NULL) {
-        return 0;
-    }
-    if (separator == executable + 2 && executable[1] == ':') {
-        separator[1] = '\0';
-    } else {
-        *separator = '\0';
-    }
-    lstrcpynA(application_directory, executable, MAX_PATH);
-    if (extended_directory(application_directory, database_name)) {
-        return 1;
-    }
-    lstrcpynA(parent_directory, application_directory, MAX_PATH);
-    separator = strrchr(parent_directory, '\\');
-    if (separator == NULL) {
-        return 0;
-    }
-    if (separator == parent_directory + 2 && parent_directory[1] == ':') {
-        separator[1] = '\0';
-    } else {
-        *separator = '\0';
-    }
-    return extended_directory(parent_directory, database_name);
+    return 0;
 }
 
 static int parse_database_argument(const char *command_line,
@@ -150,7 +185,6 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
                    LPSTR command_line, int show_command)
 {
     char database_name[MAX_PATH];
-    DWORD attributes;
 
     (void)previous_instance;
     if (!parse_database_argument(command_line, database_name)) {
