@@ -1,5 +1,92 @@
 #include "kav.h"
 
+static int append_path(char output[MAX_PATH], const char *parent,
+                       const char *name)
+{
+    size_t parent_length;
+    size_t name_length;
+    size_t separator_length;
+
+    parent_length = strlen(parent);
+    name_length = strlen(name);
+    separator_length = parent_length != 0 &&
+                       parent[parent_length - 1] != '\\' &&
+                       parent[parent_length - 1] != '/' ? 1U : 0U;
+    if (parent_length + separator_length + name_length >= MAX_PATH) {
+        return 0;
+    }
+    memcpy(output, parent, parent_length);
+    if (separator_length != 0) {
+        output[parent_length++] = '\\';
+    }
+    memcpy(output + parent_length, name, name_length + 1U);
+    return 1;
+}
+
+static int extended_directory(const char *parent,
+                              char database_name[MAX_PATH])
+{
+    DWORD attributes;
+    char candidate[MAX_PATH];
+
+    if (!append_path(candidate, parent, "KAVEXT")) {
+        return 0;
+    }
+    attributes = GetFileAttributesA(candidate);
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+        return 0;
+    }
+    lstrcpynA(database_name, candidate, MAX_PATH);
+    return 1;
+}
+
+static int select_extended_database(char database_name[MAX_PATH])
+{
+    char executable[MAX_PATH];
+    char application_directory[MAX_PATH];
+    char parent_directory[MAX_PATH];
+    char *separator;
+    DWORD length;
+    DWORD attributes;
+
+    attributes = GetFileAttributesA("KAVEXT");
+    if (attributes != INVALID_FILE_ATTRIBUTES &&
+        (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+        lstrcpynA(database_name, "KAVEXT", MAX_PATH);
+        return 1;
+    }
+    length = GetModuleFileNameA(NULL, executable, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) {
+        return 0;
+    }
+    executable[length] = '\0';
+    separator = strrchr(executable, '\\');
+    if (separator == NULL) {
+        return 0;
+    }
+    if (separator == executable + 2 && executable[1] == ':') {
+        separator[1] = '\0';
+    } else {
+        *separator = '\0';
+    }
+    lstrcpynA(application_directory, executable, MAX_PATH);
+    if (extended_directory(application_directory, database_name)) {
+        return 1;
+    }
+    lstrcpynA(parent_directory, application_directory, MAX_PATH);
+    separator = strrchr(parent_directory, '\\');
+    if (separator == NULL) {
+        return 0;
+    }
+    if (separator == parent_directory + 2 && parent_directory[1] == ':') {
+        separator[1] = '\0';
+    } else {
+        *separator = '\0';
+    }
+    return extended_directory(parent_directory, database_name);
+}
+
 static int parse_database_argument(const char *command_line,
                                    char database_name[MAX_PATH])
 {
@@ -61,11 +148,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
         return 1;
     }
     if (database_name[0] == '\0') {
-        attributes = GetFileAttributesA("KAVEXT");
-        if (attributes != INVALID_FILE_ATTRIBUTES &&
-            (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
-            lstrcpyA(database_name, "KAVEXT");
-        }
+        select_extended_database(database_name);
     }
     return kav_ui_run(instance, show_command,
                       database_name[0] == '\0' ? NULL : database_name);

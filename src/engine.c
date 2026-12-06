@@ -354,12 +354,13 @@ static int scan_file_signatures(const char *file_name,
                                 KavScanProgressCallback callback,
                                 void *context)
 {
-    FILE *file;
+    HANDLE file;
     unsigned char buffer[KAV_IO_SIZE];
     unsigned int prefix[KAV_SIGNATURE_SIZE];
     unsigned int matched;
     unsigned long index;
-    size_t count;
+    DWORD count;
+    DWORD error;
     int found;
 
     *match_count = 0;
@@ -367,10 +368,15 @@ static int scan_file_signatures(const char *file_name,
         signature_name[0] = '\0';
     }
     for (index = 0; index < signature_count; ++index) {
-        file = fopen(file_name, "rb");
-        if (file == NULL) {
-            fprintf(stderr, "%s: cannot open file for signature scan\n",
-                    file_name);
+        SetLastError(NO_ERROR);
+        file = CreateFileA(file_name, GENERIC_READ,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file == INVALID_HANDLE_VALUE) {
+            error = GetLastError();
+            fprintf(stderr, "%s: CreateFileA failed (error %lu)\n",
+                    file_name, (unsigned long)error);
+            SetLastError(error);
             return KAV_SCAN_ERROR;
         }
         kav_build_prefix(&signatures[index], prefix);
@@ -379,10 +385,17 @@ static int scan_file_signatures(const char *file_name,
             if (callback != NULL &&
                 callback("Scanne Signaturen...", file_name, 0, 0, 0,
                          (unsigned long)*match_count, context) != 0) {
-                fclose(file);
+                CloseHandle(file);
                 return KAV_SCAN_CANCELLED;
             }
-            count = fread(buffer, 1, sizeof(buffer), file);
+            if (!ReadFile(file, buffer, sizeof(buffer), &count, NULL)) {
+                error = GetLastError();
+                fprintf(stderr, "%s: ReadFile failed (error %lu)\n",
+                        file_name, (unsigned long)error);
+                CloseHandle(file);
+                SetLastError(error);
+                return KAV_SCAN_ERROR;
+            }
             found = kav_match_chunk(&signatures[index], prefix, &matched,
                                     buffer, (unsigned int)count);
             if (found) {
@@ -394,16 +407,11 @@ static int scan_file_signatures(const char *file_name,
                 ++(*match_count);
                 break;
             }
-            if (count < sizeof(buffer)) {
-                if (ferror(file)) {
-                    fprintf(stderr, "%s: error reading file\n", file_name);
-                    fclose(file);
-                    return KAV_SCAN_ERROR;
-                }
+            if (count == 0) {
                 break;
             }
         }
-        fclose(file);
+        CloseHandle(file);
     }
     return KAV_SCAN_OK;
 }
@@ -418,6 +426,7 @@ int kav_scan_signature_file(const char *file_name,
         match_count == NULL) {
         return KAV_SCAN_ERROR;
     }
+    SetLastError(NO_ERROR);
     return scan_file_signatures(file_name, signatures, signature_count,
                                 match_count, signature_name,
                                 signature_name_size, NULL, NULL);
@@ -625,6 +634,7 @@ static int scan_database_files(const char *file_name,
     WIN32_FIND_DATAA find_data;
     HANDLE search;
     DWORD find_error;
+    DWORD scan_error;
     int file_matches;
     int result;
 
@@ -642,10 +652,12 @@ static int scan_database_files(const char *file_name,
         }
         fprintf(stderr, "%s: database enumeration failed (error %lu)\n",
                 search_path, (unsigned long)find_error);
+        SetLastError(find_error);
         return KAV_SCAN_ERROR;
     }
 
     result = KAV_SCAN_OK;
+    scan_error = NO_ERROR;
     for (;;) {
         if ((find_data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 &&
             (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0) {
@@ -653,6 +665,7 @@ static int scan_database_files(const char *file_name,
                              find_data.cFileName)) {
                 fprintf(stderr, "%s: database path is too long\n",
                         database_directory);
+                scan_error = NO_ERROR;
                 result = KAV_SCAN_ERROR;
                 break;
             }
@@ -670,6 +683,7 @@ static int scan_database_files(const char *file_name,
                     callback, context);
             }
             if (result != KAV_SCAN_OK) {
+                scan_error = GetLastError();
                 break;
             }
             if (*match_count == 0 && file_matches != 0 &&
@@ -692,12 +706,16 @@ static int scan_database_files(const char *file_name,
                 fprintf(stderr,
                         "%s: database enumeration failed (error %lu)\n",
                         search_path, (unsigned long)find_error);
+                scan_error = find_error;
                 result = KAV_SCAN_ERROR;
             }
             break;
         }
     }
     FindClose(search);
+    if (result != KAV_SCAN_OK) {
+        SetLastError(scan_error);
+    }
     return result;
 }
 
@@ -749,12 +767,13 @@ int kav_scan_file_with_name(const char *file_name, const char *database_name,
     if (database_name == NULL || file_name == NULL || match_count == NULL) {
         return KAV_SCAN_ERROR;
     }
+    SetLastError(NO_ERROR);
     *match_count = 0;
     if (signature_name != NULL && signature_name_size != 0) {
         signature_name[0] = '\0';
     }
     if (callback != NULL &&
-        callback("Lade Signaturen...", file_name, 0, 0, 0, 0,
+        callback("Scanne Dateien...", file_name, 0, 0, 0, 0,
                  context) != 0) {
         return KAV_SCAN_CANCELLED;
     }

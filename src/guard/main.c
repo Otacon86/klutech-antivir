@@ -239,6 +239,13 @@ static int set_default_paths(char defaults[KAVAUTO_MAX_PATHS][MAX_PATH])
     return 1;
 }
 
+static void report_debug_message(const char *message)
+{
+    OutputDebugStringA("KAVAUTO: ");
+    OutputDebugStringA(message);
+    OutputDebugStringA("\r\n");
+}
+
 static int load_watch_paths(const char *ini_path)
 {
     char defaults[KAVAUTO_MAX_PATHS][MAX_PATH];
@@ -254,8 +261,8 @@ static int load_watch_paths(const char *ini_path)
     int already_covered;
 
     if (!set_default_paths(defaults)) {
-        MessageBoxA(NULL, "Windows- oder Temp-Pfad konnte nicht ermittelt "
-                    "werden.", KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Windows- oder Temp-Pfad konnte nicht ermittelt "
+                             "werden.");
         return 0;
     }
     g_path_count = 0;
@@ -265,16 +272,15 @@ static int load_watch_paths(const char *ini_path)
             "Paths", key, defaults[index], configured, sizeof(configured),
             ini_path);
         if (length >= sizeof(configured) - 1) {
-            MessageBoxA(NULL, "Ein Pfad in KAVAUTO.INI ist zu lang.",
-                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            report_debug_message("Ein Pfad in KAVAUTO.INI ist zu lang.");
             return 0;
         }
         if (configured[0] == '\0') {
             continue;
         }
         if (!configured_path(configured, normalized)) {
-            MessageBoxA(NULL, "Ein Pfad in KAVAUTO.INI ist ungueltig oder "
-                        "zu lang.", KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            report_debug_message("Ein Pfad in KAVAUTO.INI ist ungueltig oder "
+                                 "zu lang.");
             return 0;
         }
         attributes = GetFileAttributesA(normalized);
@@ -287,20 +293,20 @@ static int load_watch_paths(const char *ini_path)
                       "Ueberwachter Ordner '%s' konnte nicht geprueft "
                       "werden (GetLastError=%lu).",
                       normalized, error);
-            MessageBoxA(NULL, message, KAV_APP_NAME,
-                        MB_OK | MB_ICONERROR);
+            report_debug_message(message);
             return 0;
         }
         if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
-            MessageBoxA(NULL, normalized,
-                        "Ueberwachter Ordner fehlt oder ist ungueltig",
-                        MB_OK | MB_ICONERROR);
+            wsprintfA(message,
+                      "Ueberwachter Ordner fehlt oder ist ungueltig: %s",
+                      normalized);
+            report_debug_message(message);
             return 0;
         }
         if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-            MessageBoxA(NULL, normalized,
-                        "Ueberwachter Ordner darf kein Verweis sein",
-                        MB_OK | MB_ICONERROR);
+            wsprintfA(message, "Ueberwachter Ordner darf kein Verweis sein: "
+                      "%s", normalized);
+            report_debug_message(message);
             return 0;
         }
         already_covered = 0;
@@ -317,8 +323,7 @@ static int load_watch_paths(const char *ini_path)
         ++g_path_count;
     }
     if (g_path_count == 0) {
-        MessageBoxA(NULL, "Keiner der Ueberwachungspfade ist vorhanden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Keiner der Ueberwachungspfade ist vorhanden.");
         return 0;
     }
     return 1;
@@ -370,20 +375,16 @@ static int load_database(void)
         has_hdb = contains_database_file(g_database_name, "*.hdb");
         has_ndb = contains_database_file(g_database_name, "*.ndb");
         if (has_hdb < 0 || has_ndb < 0 || (!has_hdb && !has_ndb)) {
-            MessageBoxA(NULL,
-                        "KAVEXT enthaelt keine lesbare HDB- oder "
-                        "NDB-Datenbank.",
-                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            report_debug_message("KAVEXT enthaelt keine lesbare HDB- oder "
+                                 "NDB-Datenbank.");
             return 0;
         }
         return 1;
     }
     if (kav_load_default_signatures(&g_signatures, &g_signature_count,
                                     database_date) != KAV_SCAN_OK) {
-        MessageBoxA(NULL,
-                    "Signaturen konnten weder aus KAVEXT noch aus "
-                    "VIRENDB geladen werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Signaturen konnten weder aus KAVEXT noch aus "
+                             "VIRENDB geladen werden.");
         return 0;
     }
     return 1;
@@ -420,16 +421,14 @@ static int start_notifications(void)
                       "Ueberwachter Ordner '%s' konnte nicht geprueft "
                       "werden (GetLastError=%lu).",
                       g_paths[index], error);
-            MessageBoxA(NULL, message, KAV_APP_NAME,
-                        MB_OK | MB_ICONERROR);
+            report_debug_message(message);
             stop_notifications();
             return 0;
         }
         if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
             wsprintfA(message, "Ueberwachter Pfad ist kein Ordner: %s",
                       g_paths[index]);
-            MessageBoxA(NULL, message, KAV_APP_NAME,
-                        MB_OK | MB_ICONERROR);
+            report_debug_message(message);
             stop_notifications();
             return 0;
         }
@@ -446,8 +445,7 @@ static int start_notifications(void)
                       "Aenderungsbenachrichtigung fuer '%s' konnte nicht "
                       "gestartet werden (GetLastError=%lu).",
                       g_paths[index], error);
-            MessageBoxA(NULL, message, KAV_APP_NAME,
-                        MB_OK | MB_ICONERROR);
+            report_debug_message(message);
             stop_notifications();
             return 0;
         }
@@ -458,8 +456,7 @@ static int start_notifications(void)
     }
     g_path_count = g_notification_count;
     if (g_path_count == 0) {
-        MessageBoxA(NULL, "Keiner der Ueberwachungspfade ist vorhanden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Keiner der Ueberwachungspfade ist vorhanden.");
         return 0;
     }
     g_monitoring = 1;
@@ -472,7 +469,7 @@ static void report_scan_error(const char *path)
 
     wsprintfA(message, "Datei oder Ordner konnte nicht geprueft werden:\n%s",
               path);
-    MessageBoxA(g_window, message, KAV_APP_NAME, MB_OK | MB_ICONERROR);
+    report_debug_message(message);
 }
 
 static void handle_finding(const char *path, const char *signature_name)
@@ -513,13 +510,11 @@ static void handle_finding(const char *path, const char *signature_name)
         memcpy(renamed_path, path, prefix_length);
         memcpy(renamed_path + prefix_length, ".VIR", 5);
         if (!MoveFileA(path, renamed_path)) {
-            MessageBoxA(g_window, "Datei konnte nicht umbenannt werden.",
-                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            report_debug_message("Datei konnte nicht umbenannt werden.");
         }
     } else if (answer == IDNO) {
         if (!DeleteFileA(path)) {
-            MessageBoxA(g_window, "Datei konnte nicht geloescht werden.",
-                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            report_debug_message("Datei konnte nicht geloescht werden.");
         }
     }
 }
@@ -571,6 +566,7 @@ static void scan_directory(const char *directory,
                    find_data.nFileSizeLow <= KAVAUTO_MAX_FILE_SIZE) {
             int matches;
             int result;
+            DWORD error;
 
             matches = 0;
             signature_name[0] = '\0';
@@ -584,6 +580,11 @@ static void scan_directory(const char *directory,
                     signature_name, sizeof(signature_name));
             }
             if (result != KAV_SCAN_OK) {
+                error = GetLastError();
+                if (error == ERROR_SHARING_VIOLATION ||
+                    error == ERROR_ACCESS_DENIED) {
+                    continue;
+                }
                 if (GetFileAttributesA(file_path) != INVALID_FILE_ATTRIBUTES) {
                     remember_first_error(first_error, file_path);
                 }
@@ -602,11 +603,14 @@ static void scan_directory(const char *directory,
 static void scan_watched_path(const char *path)
 {
     char first_error[MAX_PATH];
+    char message[MAX_PATH + 96];
 
     first_error[0] = '\0';
     scan_directory(path, first_error);
     if (first_error[0] != '\0') {
-        report_scan_error(first_error);
+        wsprintfA(message, "KAVAUTO: Datei oder Ordner uebersprungen: %s\n",
+                  first_error);
+        OutputDebugStringA(message);
     }
 }
 
@@ -638,8 +642,7 @@ static void show_context_menu(HWND window)
 
     menu = CreatePopupMenu();
     if (menu == NULL) {
-        MessageBoxA(window, "Kontextmenue konnte nicht erstellt werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Kontextmenue konnte nicht erstellt werden.");
         return;
     }
     if (!AppendMenuA(menu, MF_STRING, KAVAUTO_MENU_TOGGLE,
@@ -650,8 +653,7 @@ static void show_context_menu(HWND window)
         !AppendMenuA(menu, MF_SEPARATOR, 0, NULL) ||
         !AppendMenuA(menu, MF_STRING, KAVAUTO_MENU_EXIT, "Beenden")) {
         DestroyMenu(menu);
-        MessageBoxA(window, "Kontextmenue konnte nicht befuellt werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Kontextmenue konnte nicht befuellt werden.");
         return;
     }
     GetCursorPos(&cursor);
@@ -675,14 +677,14 @@ static void show_context_menu(HWND window)
         HINSTANCE result;
 
         if (!application_path("KAVWIN.EXE", kavwin_path)) {
-            MessageBoxA(window, "Pfad zu KAVWIN.EXE konnte nicht gebildet "
-                        "werden.", KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            report_debug_message("Pfad zu KAVWIN.EXE konnte nicht gebildet "
+                                 "werden.");
         } else {
             result = ShellExecuteA(window, "open", kavwin_path,
                                    NULL, NULL, SW_SHOWNORMAL);
             if ((long)result <= 32L) {
-                MessageBoxA(window, "KAVWIN.EXE konnte nicht gestartet "
-                            "werden.", KAV_APP_NAME, MB_OK | MB_ICONERROR);
+                report_debug_message("KAVWIN.EXE konnte nicht gestartet "
+                                     "werden.");
             }
         }
     } else if (command == KAVAUTO_MENU_EXIT) {
@@ -730,8 +732,7 @@ static int run_event_loop(void)
                           "Dateiueberwachung fuer '%s' konnte nicht neu "
                           "aktiviert werden (GetLastError=%lu).",
                           g_paths[index], error);
-                MessageBoxA(g_window, error_message, KAV_APP_NAME,
-                            MB_OK | MB_ICONERROR);
+                report_debug_message(error_message);
                 return 1;
             }
             scan_watched_path(g_paths[index]);
@@ -745,14 +746,11 @@ static int run_event_loop(void)
                 DispatchMessageA(&message);
             }
         } else if (result == WAIT_FAILED) {
-            MessageBoxA(g_window, "Wartefunktion fuer Dateiaenderungen "
-                        "ist fehlgeschlagen.", KAV_APP_NAME,
-                        MB_OK | MB_ICONERROR);
+            report_debug_message("Wartefunktion fuer Dateiaenderungen ist "
+                                 "fehlgeschlagen.");
             return 1;
         } else {
-            MessageBoxA(g_window, "Unerwarteter Status der "
-                        "Dateiueberwachung.", KAV_APP_NAME,
-                        MB_OK | MB_ICONERROR);
+            report_debug_message("Unerwarteter Status der Dateiueberwachung.");
             return 1;
         }
     }
@@ -778,14 +776,14 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
     g_quitting = 0;
 
     if (!application_path("KAVAUTO.INI", ini_path)) {
-        MessageBoxA(NULL, "Programm- oder INI-Pfad konnte nicht ermittelt "
-                    "werden.", KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Programm- oder INI-Pfad konnte nicht ermittelt "
+                             "werden.");
         return 1;
     }
     if (!select_database_working_directory()) {
-        MessageBoxA(NULL, "Datenbankordner im Arbeits- oder "
-                    "Programmverzeichnis konnte nicht gefunden werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Datenbankordner im Arbeits- oder "
+                             "Programmverzeichnis konnte nicht gefunden "
+                             "werden.");
         return 1;
     }
     if (!load_watch_paths(ini_path) || !load_database()) {
@@ -798,29 +796,26 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
     g_instance = instance;
     window_class.hIcon = LoadIconA(instance, MAKEINTRESOURCEA(IDI_KAVAUTO));
     if (window_class.hIcon == NULL) {
-        MessageBoxA(NULL, "KAVAUTO-Icon konnte nicht geladen werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("KAVAUTO-Icon konnte nicht geladen werden.");
         kav_free_signatures(g_signatures);
         return 1;
     }
     window_class.lpszClassName = KAVAUTO_CLASS;
     if (RegisterClassA(&window_class) == 0) {
-        MessageBoxA(NULL, "Fensterklasse konnte nicht registriert werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Fensterklasse konnte nicht registriert werden.");
         kav_free_signatures(g_signatures);
         return 1;
     }
     g_window = CreateWindowExA(0, KAVAUTO_CLASS, KAV_APP_NAME, WS_POPUP,
                                0, 0, 0, 0, NULL, NULL, instance, NULL);
     if (g_window == NULL) {
-        MessageBoxA(NULL, "Verdecktes Tray-Fenster konnte nicht erstellt "
-                    "werden.", KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("Verdecktes Tray-Fenster konnte nicht erstellt "
+                             "werden.");
         kav_free_signatures(g_signatures);
         return 1;
     }
     if (!add_tray_icon(g_window)) {
-        MessageBoxA(NULL, "System-Tray-Icon konnte nicht erstellt werden.",
-                    KAV_APP_NAME, MB_OK | MB_ICONERROR);
+        report_debug_message("System-Tray-Icon konnte nicht erstellt werden.");
         DestroyWindow(g_window);
         kav_free_signatures(g_signatures);
         return 1;
@@ -836,6 +831,7 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
     }
     while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE)) {
     }
+    kav_free_clamav_cache();
     kav_free_signatures(g_signatures);
     return result;
 }

@@ -79,6 +79,11 @@ int kav_scan_ndb_named(const char *file_name, const char *database_name,
                        int *match_count, char *signature_name,
                        unsigned int signature_name_size,
                        KavScanProgressCallback callback, void *context);
+int kav_count_clamav_signatures(const char *database_directory,
+                                unsigned long *signature_count,
+                                KavScanProgressCallback callback,
+                                void *context);
+void kav_free_clamav_cache(void);
 int kav_ui_run(HINSTANCE instance, int show_command,
                const char *database_name);
 

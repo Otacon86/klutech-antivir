@@ -201,12 +201,16 @@ Disketten-DAT-Datei gekürzt. Starte KAVWIN aus dem Projektverzeichnis:
 bin\KAVWIN.exe KAVEXT
 ```
 
-KAVWIN liest die Dateien im Ordner zeilenweise, ohne die gesamte Datenbank
-in den Arbeitsspeicher zu laden. Andere ClamAV-Datenbanktypen werden nicht
-unterstützt. Nicht unterstützte oder zu lange NDB-Zeilen werden übersprungen
-und über `stderr` gemeldet. Die erweiterte Ausgabe ist ungekürzt, aber kein
-vollständiger ClamAV-Scanner; große NDB-Bestände können langsam zu durchsuchen
-sein. `KAVEXT\` wird lokal generiert und nicht eingecheckt.
+Beim Start zeigt KAVWIN den Ladevorgang und die Anzahl unterstützter
+Signaturen an. HDB-Dateien werden zeilenweise geprüft; NDB-Einträge werden
+einmalig in einen kompakten, wiederverwendbaren Byte-Paar-Index geladen.
+Zieldateien werden anschließend gestreamt und mit passenden Kandidaten
+abgeglichen, statt für jede Signatur vollständig erneut gelesen zu werden.
+Nicht unterstützte NDB-Syntax wird übersprungen und über `stderr` gemeldet;
+fehlerhafte Einträge oder Zeilen über 64 KB brechen das Laden mit einer
+Fehlermeldung ab. Andere ClamAV-Datenbanktypen werden nicht unterstützt.
+KAVEXT ist kein vollständiger ClamAV-Scanner und wird lokal generiert, nicht
+eingecheckt.
 
 ## Lizenz
 

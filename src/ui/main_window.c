@@ -333,11 +333,13 @@ int kav_ui_run(HINSTANCE instance, int show_command,
     HWND window;
     MSG message;
     int message_result;
+    int database_load_result;
     DWORD window_style;
     DWORD database_attributes;
     char database_date[11];
     int loaded;
     int extended_database_mode;
+    unsigned long extended_signature_count;
 
     g_instance = instance;
     g_database_name[0] = '\0';
@@ -402,7 +404,7 @@ int kav_ui_run(HINSTANCE instance, int show_command,
                   database_date[0] == '\0' ? "unbekannt" : database_date,
                   g_signature_count);
     } else if (extended_database_mode) {
-        lstrcpyA(g_database_status, "Erweiterte Datenbank (HDB/NDB)");
+        lstrcpyA(g_database_status, "Lade KAVEXT...");
     } else {
         lstrcpyA(g_database_status, "Virendatenbank: externe Datenbank");
     }
@@ -454,10 +456,51 @@ int kav_ui_run(HINSTANCE instance, int show_command,
     ShowWindow(window, show_command);
     UpdateWindow(window);
 
+    if (extended_database_mode) {
+        g_cancel_requested = 0;
+        g_callback_count = 0;
+        g_status_known = 0;
+        EnableWindow(g_scan_button, FALSE);
+        SetWindowTextA(g_status, "Lade KAVEXT...");
+        SetWindowTextA(g_current_file, g_database_status);
+        UpdateWindow(g_window);
+        database_load_result = kav_count_clamav_signatures(
+            g_database_name, &extended_signature_count, scan_progress, NULL);
+        if (IsWindow(g_window)) {
+            EnableWindow(g_scan_button, TRUE);
+        }
+        if (database_load_result != KAV_SCAN_OK) {
+            if (database_load_result == KAV_SCAN_CANCELLED ||
+                !IsWindow(g_window)) {
+                if (IsWindow(g_window)) {
+                    DestroyWindow(g_window);
+                }
+                kav_free_clamav_cache();
+                kav_free_signatures(g_signatures);
+                return 0;
+            }
+            MessageBoxA(g_window,
+                        "Erweiterte Datenbank konnte nicht vollstaendig "
+                        "eingelesen werden.",
+                        KAV_APP_NAME, MB_OK | MB_ICONERROR);
+            DestroyWindow(g_window);
+            kav_free_clamav_cache();
+            kav_free_signatures(g_signatures);
+            return 1;
+        }
+        wsprintfA(g_database_status, "Erweiterte Datenbank: %lu Signaturen",
+                  extended_signature_count);
+        SetWindowTextA(g_current_file, g_database_status);
+        SetWindowTextA(g_status, "Bereit");
+        SendMessageA(g_progress, PBM_SETPOS, 0, 0);
+        SetWindowTextA(g_percent, "0 %");
+    }
+
     while ((message_result = GetMessageA(&message, NULL, 0, 0)) > 0) {
         TranslateMessage(&message);
         DispatchMessageA(&message);
     }
+    kav_free_clamav_cache();
     kav_free_signatures(g_signatures);
     return message_result == -1 ? 1 : (int)message.wParam;
 }
