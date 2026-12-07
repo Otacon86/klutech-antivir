@@ -31,9 +31,44 @@ static char g_database_name[MAX_PATH];
 static int g_extended_database;
 static int g_monitoring;
 static int g_quitting;
+static int g_shutting_down;
+static int g_resume_monitoring;
 
 static LRESULT CALLBACK kavauto_window_proc(HWND window, UINT message,
                                              WPARAM wparam, LPARAM lparam);
+
+static int pump_messages(void)
+{
+    MSG message;
+
+    while (PeekMessageA(&message, NULL, 0, 0, PM_REMOVE)) {
+        if (message.message == WM_QUIT) {
+            g_quitting = 1;
+            return 1;
+        }
+        TranslateMessage(&message);
+        DispatchMessageA(&message);
+        if (g_shutting_down || g_quitting) {
+            return 1;
+        }
+    }
+    return g_shutting_down || g_quitting;
+}
+
+static int scan_progress(const char *status, const char *file_name,
+                         unsigned long current, unsigned long total,
+                         unsigned long files_checked,
+                         unsigned long matches, void *context)
+{
+    (void)status;
+    (void)file_name;
+    (void)current;
+    (void)total;
+    (void)files_checked;
+    (void)matches;
+    (void)context;
+    return pump_messages();
+}
 
 static int append_path(char output[MAX_PATH], const char *parent,
                        const char *name)
@@ -596,6 +631,9 @@ static void handle_finding(const char *path, const char *signature_name)
               path, signature_name[0] == '\0' ? "unbekannt" : signature_name);
     answer = MessageBoxA(g_window, message, KAV_APP_NAME,
                          MB_YESNOCANCEL | MB_SYSTEMMODAL | MB_ICONWARNING);
+    if (g_shutting_down || g_quitting) {
+        return;
+    }
     if (answer == IDYES) {
         base_name = strrchr(path, '\\');
         forward_slash = strrchr(path, '/');
@@ -644,6 +682,9 @@ static void scan_directory(const char *directory,
     HANDLE search;
     DWORD error;
 
+    if (pump_messages()) {
+        return;
+    }
     if (!append_path(search_path, directory, "*.*")) {
         remember_first_error(first_error, directory);
         return;
@@ -657,6 +698,9 @@ static void scan_directory(const char *directory,
         return;
     }
     do {
+        if (pump_messages()) {
+            break;
+        }
         if (strcmp(find_data.cFileName, ".") == 0 ||
             strcmp(find_data.cFileName, "..") == 0 ||
             (find_data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
@@ -680,11 +724,14 @@ static void scan_directory(const char *directory,
             if (g_extended_database) {
                 result = kav_scan_file_with_name(
                     file_path, g_database_name, &matches, signature_name,
-                    sizeof(signature_name), NULL, NULL);
+                    sizeof(signature_name), scan_progress, NULL);
             } else {
                 result = kav_scan_signature_file(
                     file_path, g_signatures, g_signature_count, &matches,
                     signature_name, sizeof(signature_name));
+            }
+            if (g_shutting_down || g_quitting) {
+                break;
             }
             if (result != KAV_SCAN_OK) {
                 error = GetLastError();
@@ -700,9 +747,11 @@ static void scan_directory(const char *directory,
             }
         }
     } while (FindNextFileA(search, &find_data));
-    error = GetLastError();
-    if (error != ERROR_NO_MORE_FILES) {
-        remember_first_error(first_error, directory);
+    if (!g_shutting_down && !g_quitting) {
+        error = GetLastError();
+        if (error != ERROR_NO_MORE_FILES) {
+            remember_first_error(first_error, directory);
+        }
     }
     FindClose(search);
 }
@@ -768,6 +817,9 @@ static void show_context_menu(HWND window)
     command = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD,
                              cursor.x, cursor.y, 0, window, NULL);
     DestroyMenu(menu);
+    if (g_shutting_down || g_quitting) {
+        return;
+    }
     PostMessageA(window, WM_NULL, 0, 0);
     if (command == KAVAUTO_MENU_TOGGLE) {
         if (g_monitoring) {
@@ -809,6 +861,34 @@ static LRESULT CALLBACK kavauto_window_proc(HWND window, UINT message,
         return 0;
     }
     switch (message) {
+    case WM_CLOSE:
+        g_quitting = 1;
+        stop_notifications();
+        DestroyWindow(window);
+        return 0;
+    case WM_QUERYENDSESSION:
+        if (!g_shutting_down) {
+            g_resume_monitoring = g_monitoring;
+        }
+        g_shutting_down = 1;
+        stop_notifications();
+        return TRUE;
+    case WM_ENDSESSION:
+        if (wparam != 0) {
+            g_shutting_down = 1;
+            g_quitting = 1;
+            stop_notifications();
+            if (IsWindow(window)) {
+                DestroyWindow(window);
+            }
+        } else {
+            g_shutting_down = 0;
+            if (g_resume_monitoring && !g_quitting) {
+                start_notifications();
+            }
+            g_resume_monitoring = 0;
+        }
+        return 0;
     case WM_DESTROY:
         g_quitting = 1;
         stop_notifications();
@@ -883,6 +963,8 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE previous_instance,
     g_notification_count = 0;
     g_monitoring = 0;
     g_quitting = 0;
+    g_shutting_down = 0;
+    g_resume_monitoring = 0;
 
     if (!application_path("KAVAUTO.INI", ini_path)) {
         const char *path_error;

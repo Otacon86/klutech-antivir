@@ -128,6 +128,10 @@ erscheint nur als Tray-Icon. Das Kontextmenü schaltet die Überwachung aus/ein,
 `KAVWIN.exe` oder beendet KAVAUTO. Beim Wiederaufnehmen wird ein einmaliger
 Abgleich der überwachten Ordner ausgeführt.
 
+KAVWIN und KAVAUTO bestätigen Windows-Shutdown-Anfragen unmittelbar und
+brechen laufende Scans bzw. Dateiüberwachung ab. Der Tray-Wächter beendet dabei
+auch sein verstecktes Fenster und gibt seine Änderungsbenachrichtigungen frei.
+
 Ohne Konfigurationsdatei werden das Windows-Verzeichnis, `SYSTEM` darunter,
 `DESKTOP` darunter und der Windows-Temp-Ordner überwacht; nicht vorhandene
 Ordner werden übersprungen. `KAVAUTO.INI` neben der EXE kann bis zu acht Ordner

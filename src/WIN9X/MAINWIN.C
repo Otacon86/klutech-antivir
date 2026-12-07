@@ -22,6 +22,7 @@ static HWND g_counts;
 static HINSTANCE g_instance;
 static int g_scan_active;
 static int g_cancel_requested;
+static int g_shutting_down;
 static unsigned long g_files_checked;
 static unsigned long g_findings;
 static KavSignature *g_signatures;
@@ -89,8 +90,11 @@ static int pump_messages(void)
         }
         TranslateMessage(&message);
         DispatchMessageA(&message);
+        if (g_shutting_down) {
+            return 1;
+        }
     }
-    return g_cancel_requested;
+    return g_cancel_requested || g_shutting_down;
 }
 
 static int scan_progress(const char *status, const char *file_name,
@@ -108,12 +112,12 @@ static int scan_progress(const char *status, const char *file_name,
         g_status_known = 1;
     }
     ++g_callback_count;
+    if (pump_messages() || !IsWindow(g_window)) {
+        return 1;
+    }
     if (!status_changed && g_callback_count != 1U &&
         (g_callback_count & 0x0fU) != 0) {
         return g_cancel_requested;
-    }
-    if (pump_messages() || !IsWindow(g_window)) {
-        return 1;
     }
 
     percent = progress_percent(current, total);
@@ -378,7 +382,23 @@ static LRESULT CALLBACK kav_window_proc(HWND window, UINT message,
         }
         break;
     case WM_CLOSE:
+        g_cancel_requested = 1;
         DestroyWindow(window);
+        return 0;
+    case WM_QUERYENDSESSION:
+        g_shutting_down = 1;
+        g_cancel_requested = 1;
+        return TRUE;
+    case WM_ENDSESSION:
+        if (wparam != 0) {
+            g_shutting_down = 1;
+            g_cancel_requested = 1;
+            if (IsWindow(window)) {
+                DestroyWindow(window);
+            }
+        } else {
+            g_shutting_down = 0;
+        }
         return 0;
     case WM_DESTROY:
         g_cancel_requested = 1;
@@ -444,6 +464,8 @@ int kav_ui_run(HINSTANCE instance, int show_command,
     g_signatures = NULL;
     g_signature_count = 0;
     g_signature_mode = 0;
+    g_cancel_requested = 0;
+    g_shutting_down = 0;
     extended_database_mode = 0;
     if (database_name == NULL || database_name[0] == '\0') {
         loaded = kav_load_default_signatures(&g_signatures,
